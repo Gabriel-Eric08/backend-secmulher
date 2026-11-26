@@ -33,6 +33,7 @@ Foi pensada para serviços de atendimento como uma Secretaria da Mulher, onde di
 - [Módulo financeiro](#módulo-financeiro)
 - [Módulo de frotas](#módulo-de-frotas)
 - [Módulo de emendas](#módulo-de-emendas)
+- [Módulo de tarefas](#módulo-de-tarefas)
 - [Erros](#erros)
 - [Dados de demonstração](#dados-de-demonstração)
 - [Fluxo típico de uso](#fluxo-típico-de-uso)
@@ -180,14 +181,20 @@ src/main/java/com/secmulher/
     │   └── infra/
     │       ├── entities/           # Driver, Vehicle, Trip, TripParticipant
     │       └── repositories/
-    └── amendments/                 # Emendas parlamentares: dados da planilha, pendências e linha do tempo
-        ├── controllers/            # /amendments, /amendments/sectors
+    ├── amendments/                 # Emendas parlamentares: dados da planilha, pendências e linha do tempo
+    │   ├── controllers/            # /amendments, /amendments/sectors
+    │   ├── domain/
+    │   │   ├── access/             # AmendmentAccessService e AmendmentScope (permissão na categoria e escopo por setor)
+    │   │   ├── dtos/
+    │   │   └── services/           # Cadastro e filtros, acompanhamento (pendências, conclusão), linha do tempo
+    │   └── infra/
+    │       ├── entities/           # Amendment, AmendmentSector, AmendmentSectorMember, AmendmentPendency, AmendmentActivity
+    │       └── repositories/
+    └── tasks/                      # Trilha de metas (em construção: por enquanto, só o banco)
         ├── domain/
-        │   ├── access/             # AmendmentAccessService e AmendmentScope (permissão na categoria e escopo por setor)
-        │   ├── dtos/
-        │   └── services/           # Cadastro e filtros, acompanhamento (pendências, conclusão), linha do tempo
+        │   └── access/             # TaskAccessService (permissão na categoria 'tasks' + responsáveis)
         └── infra/
-            ├── entities/           # Amendment, AmendmentSector, AmendmentSectorMember, AmendmentPendency, AmendmentActivity
+            ├── entities/           # TaskGoal, Task (tarefas e subtarefas), TaskPendency, TaskActivity
             └── repositories/
 src/main/resources/
 ├── application.properties
@@ -233,6 +240,10 @@ Não é preciso registrar nada: como `Application` fica em `com.secmulher`, o Sp
 | `amendments` | Emendas parlamentares: todas as colunas da planilha (parlamentar, ciclo, códigos, ação, beneficiário, município, objeto, valor atual, status em texto livre, SEI, Termo de Fomento e vigência, PF, empenho, OB, pagamento, GTV), setor e técnica responsável, `status` controlado pelo sistema e `last_activity_at` |
 | `amendment_pendencies` | Impedimentos (`IMPEDIMENT`) e esperas (`WAITING`) de cada emenda; abertas enquanto `resolved_at` é nulo |
 | `amendment_activities` | Linha do tempo imutável de cada emenda: `kind`, `description`, `changes` (campos alterados), pendência relacionada |
+| `task_goals` | Metas (trilhas): `title`, dono (`owner_user_id`), início e prazo, `status` (`ACTIVE`, `ON_HOLD`, `COMPLETED`, `CANCELLED`), motivo da pausa, `last_activity_at` |
+| `tasks` | Tarefas e subtarefas (`parent_id`, um nível): `title`, `priority`, início e prazo, responsável, `position`, `status` controlado pelo sistema, pausa, `last_activity_at` |
+| `task_pendencies` | Impedimentos (`IMPEDIMENT`) e esperas (`WAITING`) de cada tarefa; abertas enquanto `resolved_at` é nulo |
+| `task_activities` | Histórico imutável: `goal_id` sempre preenchido, `task_id` opcional, `kind`, `description`, `changes`, pendência relacionada |
 
 > Uma categoria não pode ser excluída (**409**) enquanto tiver registros em `dynamic_entities` ou se algum de seus tipos de registro já tiver sido usado na linha do tempo. Nesse caso, desative-a com `isActive: false`.
 
@@ -943,6 +954,43 @@ POST /amendments/{id}/complete
 ```
 
 A lista completa de rotas, campos e colunas está no [`DICIONARIO.md`](DICIONARIO.md#emendas).
+
+---
+
+## Módulo de tarefas
+
+Trilha de metas: cada **meta** reúne **tarefas** (título, prazo, prioridade, responsável), e cada tarefa pode ter **subtarefas** (um nível só). O acompanhamento segue o modelo das emendas: pendências (impedimento ou espera), pausa com motivo, status controlado pelo sistema e histórico de atividades imutável.
+
+> **Em construção:** por enquanto só o banco e os modelos. As rotas (`/tasks/...`) chegam na próxima entrega.
+
+### Acesso
+
+Crie uma **categoria nativa** com `tableReference: "tasks"` (ex.: "Tarefas") e dê permissão nela. Administradores globais têm acesso total.
+
+| Permissão | Libera |
+|---|---|
+| Leitura | Metas, tarefas, subtarefas, pendências e histórico |
+| Criação | Cadastrar metas e tarefas |
+| Edição | Alterar qualquer meta ou tarefa e registrar o acompanhamento |
+| Exclusão | Excluir metas e tarefas |
+
+Quem só tem **leitura** também acompanha a tarefa de que é responsável (e as subtarefas dela) e todas as tarefas da meta de que é dono.
+
+### Situação da tarefa
+
+```
+TODO ──(iniciar)──> IN_PROGRESS ──(abre espera)──> WAITING ──(abre impedimento)──> BLOCKED
+                         ^                                                           │
+                         └──────────(resolve todas as pendências abertas)────────────┘
+qualquer aberta ──(pausar, com motivo)──> ON_HOLD ──(retomar)──> situação pelas pendências
+aberta, sem pendências e com subtarefas fechadas ──(concluir)──> COMPLETED ──(reabrir)──> aberta
+qualquer aberta ──(cancelar: encerra pendências e subtarefas)──> CANCELLED ──(reabrir)──> aberta
+```
+
+- **Pausada** (`ON_HOLD`) é uma decisão, com motivo. **Parada** é calculada: aberta e sem atividade há N dias.
+- A meta só é concluída com todas as tarefas fechadas; o progresso dela é calculado pelas tarefas concluídas.
+
+As tabelas, colunas e regras estão no [`DICIONARIO.md`](DICIONARIO.md#tabelas-do-módulo-de-tarefas).
 
 ---
 

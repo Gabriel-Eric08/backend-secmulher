@@ -1,0 +1,75 @@
+package com.secmulher.modules.tasks.infra.repositories;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+
+import com.secmulher.modules.tasks.infra.entities.Task;
+import com.secmulher.modules.tasks.infra.entities.enums.TaskStatus;
+
+import jakarta.persistence.LockModeType;
+
+public interface TaskRepository extends JpaRepository<Task, UUID>, JpaSpecificationExecutor<Task> {
+
+    // Atividades e pendências travam a tarefa, para duas pessoas não recalcularem o status ao mesmo tempo
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from Task t where t.id = :id")
+    Optional<Task> findByIdForUpdate(UUID id);
+
+    // Tarefas da meta (sem as subtarefas), na ordem definida
+    @Query("""
+        select t from Task t left join fetch t.responsibleUser
+        where t.goal.id = :goalId and t.parent is null
+        order by t.position, t.createdAt
+        """)
+    List<Task> findRootTasksByGoalId(UUID goalId);
+
+    // Subtarefas de uma tarefa, na ordem definida
+    @Query("""
+        select t from Task t left join fetch t.responsibleUser
+        where t.parent.id = :parentId
+        order by t.position, t.createdAt
+        """)
+    List<Task> findSubtasks(UUID parentId);
+
+    // Subtarefas de várias tarefas (listagem)
+    @Query("""
+        select t from Task t left join fetch t.responsibleUser
+        where t.parent.id in :parentIds
+        order by t.position, t.createdAt
+        """)
+    List<Task> findSubtasksOf(Collection<UUID> parentIds);
+
+    // Concluir a meta exige todas as tarefas fechadas; concluir a tarefa, todas as subtarefas fechadas
+    boolean existsByGoalIdAndStatusNotIn(UUID goalId, Collection<TaskStatus> statuses);
+
+    boolean existsByParentIdAndStatusNotIn(UUID parentId, Collection<TaskStatus> statuses);
+
+    // Progresso: [id da meta ou da tarefa-mãe, status, quantidade]
+    @Query("""
+        select t.goal.id, t.status, count(t) from Task t
+        where t.goal.id in :goalIds and t.parent is null
+        group by t.goal.id, t.status
+        """)
+    List<Object[]> countRootTasksByGoalAndStatus(Collection<UUID> goalIds);
+
+    @Query("""
+        select t.parent.id, t.status, count(t) from Task t
+        where t.parent.id in :parentIds
+        group by t.parent.id, t.status
+        """)
+    List<Object[]> countSubtasksByParentAndStatus(Collection<UUID> parentIds);
+
+    // Próxima posição livre dentro da meta (tarefas) ou da tarefa-mãe (subtarefas)
+    @Query("select coalesce(max(t.position) + 1, 0) from Task t where t.goal.id = :goalId and t.parent is null")
+    int nextRootPosition(UUID goalId);
+
+    @Query("select coalesce(max(t.position) + 1, 0) from Task t where t.parent.id = :parentId")
+    int nextSubtaskPosition(UUID parentId);
+}

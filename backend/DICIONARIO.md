@@ -12,6 +12,7 @@ Referência de **tudo o que existe na aplicação**: tabelas e colunas, valores 
 - [Tabelas do módulo financeiro](#tabelas-do-módulo-financeiro)
 - [Tabelas do módulo de frotas](#tabelas-do-módulo-de-frotas)
 - [Tabelas do módulo de emendas](#tabelas-do-módulo-de-emendas)
+- [Tabelas do módulo de tarefas](#tabelas-do-módulo-de-tarefas)
 - [Valores de domínio (enums)](#valores-de-domínio-enums)
 - [Rotas da API](#rotas-da-api)
 - [Glossário](#glossário)
@@ -42,6 +43,7 @@ Referência de **tudo o que existe na aplicação**: tabelas e colunas, valores 
 | finance | `com.secmulher.modules.finance` | Ações, subações, operações orçamentárias (Métodos A/B/C) e execução da despesa (empenho, liquidação, pagamento). |
 | fleet | `com.secmulher.modules.fleet` | Frotas: motoristas, veículos, viagens e participantes; agenda dos motoristas e disponibilidade. |
 | amendments | `com.secmulher.modules.amendments` | Emendas parlamentares: dados da planilha de emendas (LOA), setores responsáveis, pendências (impedimentos e esperas) e linha do tempo de cada emenda. |
+| tasks | `com.secmulher.modules.tasks` | Trilha de metas: metas, tarefas e subtarefas com prazo, prioridade e responsável, pendências (impedimentos e esperas), pausa e histórico de atividades. Por enquanto só o banco e os modelos; a API vem na próxima entrega. |
 
 ---
 
@@ -482,6 +484,120 @@ A coluna **Planilha** indica o cabeçalho correspondente na planilha de emendas.
 
 ---
 
+## Tabelas do módulo de tarefas
+
+Acesso pela categoria nativa com `table_reference = 'tasks'`. Trilha de metas: cada **meta** reúne **tarefas**, e cada tarefa pode ter **subtarefas** (um nível só: subtarefa não tem subtarefa). Tarefas e subtarefas ficam na mesma tabela; a subtarefa tem `parent_id`. O acompanhamento segue o modelo das emendas: pendências, status controlado pelo sistema e histórico imutável.
+
+**Responsáveis:** quem tem leitura na categoria também acompanha (anota, abre e resolve pendências, inicia, pausa, retoma, conclui, reabre, cria subtarefas) a tarefa de que é responsável e as subtarefas dela, e todas as tarefas da meta de que é dono (`owner_user_id`). O dono também altera os dados da própria meta. Para o resto, vale a permissão na categoria.
+
+Relações:
+
+```
+task_goals 1─N tasks 1─N tasks (subtarefas, parent_id)
+    │            │
+    │            1─N task_pendencies
+    │            │         │
+    1─N task_activities (task_id e pendency_id opcionais)
+```
+
+### `task_goals` — metas (trilhas)
+
+| Coluna | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `id` | UUID | sim | Identificador. |
+| `title` | VARCHAR(255) | sim | Título da meta. |
+| `description` | TEXT | não | Descrição. |
+| `owner_user_id` | UUID → `users` | não | Responsável pela meta: altera a meta e acompanha todas as tarefas dela. |
+| `start_date` | DATE | não | Início previsto. |
+| `due_date` | DATE | não | Prazo da meta (≥ `start_date`, `ck_task_goals_period`). |
+| `status` | VARCHAR(20) | sim | Situação (`TaskGoalStatus`). Padrão `ACTIVE`. |
+| `hold_reason` | TEXT | não | Motivo da pausa, enquanto `ON_HOLD`. |
+| `on_hold_since` | TIMESTAMPTZ | não | Desde quando está pausada. |
+| `last_activity_at` | TIMESTAMPTZ | sim | Última atividade da meta ou de qualquer tarefa dela. |
+| `completed_at` / `completed_by` | TIMESTAMPTZ / UUID → `users` | não | Quando e por quem foi concluída. |
+| `cancelled_at` / `cancelled_by` | TIMESTAMPTZ / UUID → `users` | não | Quando e por quem foi cancelada. |
+| `created_by` | UUID → `users` | não | Quem cadastrou. |
+| `created_at` / `updated_at` | TIMESTAMPTZ | não | Criação e última alteração. |
+
+Índices: `status`, `due_date`, `owner_user_id`.
+
+**Progresso** (calculado, não gravado): tarefas concluídas ÷ tarefas não canceladas. Subtarefas não entram na conta da meta, só na da tarefa-mãe.
+
+### `tasks` — tarefas e subtarefas
+
+| Coluna | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `id` | UUID | sim | Identificador. |
+| `goal_id` | UUID → `task_goals` | sim | Meta (apagada em cascata com a meta). Subtarefa fica na mesma meta da tarefa-mãe. |
+| `parent_id` | UUID → `tasks` | não | Tarefa-mãe. Nulo = **tarefa**; preenchido = **subtarefa** (apagada em cascata com a mãe; não pode apontar para si mesma, `ck_tasks_parent`). |
+| `title` | VARCHAR(255) | sim | Título. |
+| `description` | TEXT | não | Descrição. |
+| `priority` | VARCHAR(10) | sim | Prioridade (`TaskPriority`). Padrão `MEDIUM`. |
+| `start_date` | DATE | não | Início previsto. |
+| `due_date` | DATE | não | Prazo (≥ `start_date`, `ck_tasks_period`). |
+| `status` | VARCHAR(20) | sim | Situação controlada pelo sistema (`TaskStatus`). Padrão `TODO`. |
+| `responsible_user_id` | UUID → `users` | não | Responsável pela tarefa. |
+| `position` | INTEGER | sim | Ordem dentro da meta (tarefas) ou da tarefa-mãe (subtarefas). Padrão `0`. |
+| `started_at` | TIMESTAMPTZ | não | Quando foi iniciada. |
+| `hold_reason` | TEXT | não | Motivo da pausa, enquanto `ON_HOLD`. |
+| `on_hold_since` | TIMESTAMPTZ | não | Desde quando está pausada. |
+| `last_activity_at` | TIMESTAMPTZ | sim | Última atividade registrada. Base do indicador "parada". |
+| `completed_at` / `completed_by` | TIMESTAMPTZ / UUID → `users` | não | Quando e por quem foi concluída. |
+| `cancelled_at` / `cancelled_by` | TIMESTAMPTZ / UUID → `users` | não | Quando e por quem foi cancelada. |
+| `created_by` | UUID → `users` | não | Quem cadastrou. |
+| `created_at` / `updated_at` | TIMESTAMPTZ | não | Criação e última alteração. |
+
+Índices: (`goal_id`, `position`), (`parent_id`, `position`), `status`, `due_date`, `responsible_user_id`, `last_activity_at`.
+
+**Regras da situação (`status`)**, por precedência: `COMPLETED`/`CANCELLED` (manuais) → `ON_HOLD` (manual, com motivo) → impedimento aberto `BLOCKED` → espera aberta `WAITING` → `IN_PROGRESS` se `started_at` preenchido → `TODO`.
+
+**Regras** (aplicadas pela API, na próxima entrega):
+- subtarefa não pode ter subtarefa e fica na mesma meta da tarefa-mãe;
+- concluir a tarefa exige zero pendências abertas e todas as subtarefas fechadas; concluir a meta exige todas as tarefas fechadas;
+- cancelar resolve as pendências abertas e cancela as subtarefas abertas; reabrir só vale para tarefa ou meta concluída ou cancelada;
+- meta ou tarefa fechada não recebe pendência nem pausa; anotação é sempre permitida;
+- toda ação atualiza `last_activity_at` da tarefa e da meta;
+- **parada**: aberta e sem atividade há pelo menos N dias (configuração da API, padrão 7);
+- **prazo** (derivado): sem prazo, em dia, perto do prazo (até N dias, padrão 3), atrasada ou fechada.
+
+### `task_pendencies` — pendências (impedimentos e esperas)
+
+| Coluna | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `id` | UUID | sim | Identificador. |
+| `task_id` | UUID → `tasks` | sim | Tarefa ou subtarefa (apagado em cascata com ela). |
+| `kind` | VARCHAR(20) | sim | Tipo (`TaskPendencyKind`). |
+| `description` | TEXT | sim | O que impede ou o que está sendo aguardado. |
+| `waiting_on` | VARCHAR(255) | não | De quem ou de quê a tarefa depende (ex.: `Jurídico`, `Fornecedor`). |
+| `opened_at` | TIMESTAMPTZ | sim | Quando a pendência foi aberta. |
+| `opened_by` | UUID → `users` | não | Quem abriu. |
+| `resolved_at` | TIMESTAMPTZ | não | Quando foi resolvida (≥ `opened_at`, `ck_task_pendencies_resolution`). Nulo = **aberta**. |
+| `resolved_by` | UUID → `users` | não | Quem resolveu. |
+| `resolution` | TEXT | não | Como foi resolvida. |
+
+Índice parcial `idx_task_pendencies_open` (só as abertas).
+
+### `task_activities` — histórico de atividades (imutável)
+
+O histórico da meta junta os eventos dela e de todas as suas tarefas (`goal_id` sempre preenchido); o histórico de uma tarefa junta os eventos dela e das subtarefas.
+
+| Coluna | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `id` | UUID | sim | Identificador. |
+| `goal_id` | UUID → `task_goals` | sim | Meta (apagado em cascata com a meta). |
+| `task_id` | UUID → `tasks` | não | Tarefa ou subtarefa. Nulo = evento da própria meta. |
+| `kind` | VARCHAR(30) | sim | Tipo do registro (`TaskActivityKind`). |
+| `description` | TEXT | não | Texto livre do registro (ex.: anotação, motivo da pausa). |
+| `changes` | JSONB | não | Campos alterados, no formato do core: `{"campo": {"antigo": "...", "novo": "..."}}`. |
+| `pendency_id` | UUID → `task_pendencies` | não | Pendência aberta ou resolvida por este registro. |
+| `user_id` | UUID → `users` | não | Quem registrou. |
+| `occurred_at` | TIMESTAMPTZ | sim | Quando a atividade aconteceu (pode ser anterior ao registro). |
+| `created_at` | TIMESTAMPTZ | não | Momento do registro. |
+
+Índices: (`goal_id`, `occurred_at`), (`task_id`, `occurred_at`), `user_id`.
+
+---
+
 ## Valores de domínio (enums)
 
 ### Core
@@ -559,6 +675,39 @@ A coluna **Planilha** indica o cabeçalho correspondente na planilha de emendas.
 | | `OLDEST_PENDENCY` | Pendência aberta mais antiga primeiro (sem pendência no fim). |
 | | `AMOUNT` | Maior valor atual primeiro. |
 | | `PARLIAMENTARIAN` | Parlamentar em ordem alfabética. |
+
+### Tarefas
+
+| Enum | Valor | Significado |
+|---|---|---|
+| `TaskGoalStatus` | `ACTIVE` | Em andamento. |
+| | `ON_HOLD` | Pausada (manual, com motivo). |
+| | `COMPLETED` | Concluída (manual, com todas as tarefas fechadas). |
+| | `CANCELLED` | Cancelada (manual). |
+| `TaskStatus` | `TODO` | A fazer: ainda não iniciada, sem pausa nem pendência aberta. |
+| | `IN_PROGRESS` | Em andamento: iniciada, sem pausa nem pendência aberta. |
+| | `WAITING` | Aguardando: há espera aberta e nenhum impedimento aberto. |
+| | `BLOCKED` | Com impedimento: há impedimento aberto. |
+| | `ON_HOLD` | Pausada (manual, com motivo); vale mais que as pendências. |
+| | `COMPLETED` | Concluída (manual, sem pendências abertas e com as subtarefas fechadas). |
+| | `CANCELLED` | Cancelada (manual). |
+| `TaskPriority` | `LOW` | Baixa. |
+| | `MEDIUM` | Média (padrão). |
+| | `HIGH` | Alta. |
+| | `URGENT` | Urgente. |
+| `TaskPendencyKind` | `IMPEDIMENT` | Impedimento: algo impede o andamento. |
+| | `WAITING` | Espera: a tarefa aguarda algo ou alguém. |
+| `TaskActivityKind` | `CREATED` | Cadastro da meta, tarefa ou subtarefa. |
+| | `FIELD_UPDATE` | Alteração de campos (com `changes`). |
+| | `NOTE` | Anotação livre. |
+| | `STARTED` | Início da tarefa. |
+| | `PENDENCY_OPENED` | Abertura de impedimento ou espera. |
+| | `PENDENCY_RESOLVED` | Resolução de uma pendência. |
+| | `PUT_ON_HOLD` | Pausa (com o motivo em `description`). |
+| | `RESUMED` | Retomada após pausa. |
+| | `COMPLETED` | Conclusão. |
+| | `REOPENED` | Reabertura de meta ou tarefa concluída ou cancelada. |
+| | `CANCELLED` | Cancelamento. |
 
 ---
 
@@ -777,3 +926,10 @@ Acesso pela categoria nativa com `table_reference = 'amendments'`. Datas `AAAA-M
 | Parada há mais tempo | Emenda cuja última atividade (`last_activity_at`) é a mais antiga. |
 | Técnica de emendas | Usuária vinculada a um setor de emendas (`amendment_sector_members`); trabalha só nas emendas do seu setor e nas que estão sob sua responsabilidade. |
 | Coordenação (emendas) | Quem tem edição na categoria "Emendas" e não está vinculado a um setor: vê todas as emendas e vincula as técnicas aos setores. |
+| Meta (trilha) | Objetivo que reúne tarefas (`task_goals`), com dono, prazo e progresso calculado. |
+| Tarefa | Item de trabalho de uma meta (`tasks` sem `parent_id`), com prazo, prioridade e responsável. |
+| Subtarefa | Parte de uma tarefa (`tasks` com `parent_id`); um nível só. A tarefa só é concluída com todas as subtarefas fechadas. |
+| Pendência (tarefas) | Impedimento ou espera aberta em uma tarefa; enquanto houver, a tarefa não pode ser concluída. |
+| Pausada | Meta ou tarefa suspensa de propósito (`ON_HOLD`), com motivo; diferente de "parada". |
+| Parada (tarefas) | Meta ou tarefa aberta sem nenhuma atividade há N dias (calculado por `last_activity_at`). |
+| Dono da meta | Usuário em `task_goals.owner_user_id`: altera a meta e acompanha todas as tarefas dela, mesmo só com leitura na categoria. |
