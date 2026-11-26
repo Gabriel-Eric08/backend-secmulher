@@ -992,6 +992,7 @@ qualquer aberta ──(cancelar: encerra pendências e subtarefas)──> CANCEL
 
 - **Pausada** (`ON_HOLD`) é uma decisão, com motivo. **Parada** é calculada: aberta e sem atividade há `TASKS_IDLE_DAYS` dias (padrão 7), e vem em `idle`/`idleDays`.
 - Iniciar uma subtarefa inicia junto a tarefa-mãe. A tarefa só é concluída sem pendências abertas e com as subtarefas fechadas.
+- O prazo da subtarefa não passa do prazo da tarefa-mãe; para antecipar o prazo da tarefa, ajuste antes o das subtarefas abertas (422).
 - A meta só é concluída com todas as tarefas fechadas; cancelar a meta cancela as tarefas abertas. O progresso (`progress.percent`) conta as concluídas sobre as não canceladas.
 - Toda atividade vai para o histórico: o da meta (`GET /tasks/goals/{id}/timeline`) junta tudo o que aconteceu nas tarefas dela.
 

@@ -2,6 +2,7 @@ package com.secmulher.modules.tasks.domain.services;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -55,9 +56,13 @@ import jakarta.persistence.criteria.Subquery;
 //   - não se cria tarefa em meta fechada nem subtarefa em tarefa fechada (422);
 //   - alterar exige edição na categoria ou ser responsável (tarefa, tarefa-mãe ou meta) (403);
 //   - tarefa fechada não é editada: reabra antes (422);
+//   - prazo da subtarefa não passa do prazo da tarefa-mãe, e o prazo da tarefa não fica antes do de uma
+//     subtarefa aberta (422); sem prazo de um dos lados, não há limite;
 //   - toda alteração de campo vai para o histórico com o valor antigo e o novo.
 @Service
 public class TaskService {
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
     final TaskRepository taskRepository;
     final TaskGoalRepository goalRepository;
     final UserRepository userRepository;
@@ -190,6 +195,7 @@ public class TaskService {
         }
         TaskGoalService.requireOpen(goal, "receber tarefas");
         TaskRules.requirePeriod(request.startDate(), request.dueDate());
+        requireWithinParentDue(parent, request.dueDate());
 
         LocalDateTime now = LocalDateTime.now();
         Task task = Task.builder()
@@ -222,6 +228,11 @@ public class TaskService {
         User user = access.requireManage(task);
         TaskTrackingService.requireOpen(task, "ser editada");
         TaskRules.requirePeriod(request.startDate(), request.dueDate());
+        if (task.isSubtask()) {
+            requireWithinParentDue(task.getParent(), request.dueDate());
+        } else {
+            requireSubtasksWithinDue(task, request.dueDate());
+        }
 
         Map<String, Object> before = snapshot(task);
         apply(task, request);
@@ -245,6 +256,32 @@ public class TaskService {
     public void delete(UUID id) {
         access.requireDelete();
         taskRepository.delete(getTask(id));
+    }
+
+    // Prazo da subtarefa não passa do prazo da tarefa-mãe (sem prazo de um dos lados, não há limite) (422)
+    private static void requireWithinParentDue(Task parent, LocalDate dueDate) {
+        if (parent == null || parent.getDueDate() == null || dueDate == null) {
+            return;
+        }
+        if (dueDate.isAfter(parent.getDueDate())) {
+            throw new BusinessException("O prazo da subtarefa (" + DATE.format(dueDate) + ") não pode passar do prazo da "
+                + "tarefa-mãe \"" + parent.getTitle() + "\" (" + DATE.format(parent.getDueDate()) + ")");
+        }
+    }
+
+    // Prazo da tarefa não pode ficar antes do prazo de uma subtarefa aberta (422)
+    private void requireSubtasksWithinDue(Task task, LocalDate dueDate) {
+        if (dueDate == null) {
+            return;
+        }
+        List<Task> later = taskRepository.findByParentIdAndStatusNotInAndDueDateAfterOrderByDueDateDesc(task.getId(),
+            TaskRules.CLOSED_TASK, dueDate);
+        if (!later.isEmpty()) {
+            Task last = later.getFirst();
+            throw new BusinessException("O prazo da tarefa (" + DATE.format(dueDate) + ") não pode ficar antes do prazo de "
+                + later.size() + " subtarefa(s) aberta(s). A mais tardia: \"" + last.getTitle() + "\" ("
+                + DATE.format(last.getDueDate()) + "). Ajuste o prazo delas antes");
+        }
     }
 
     private void apply(Task task, TaskRequest request) {

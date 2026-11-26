@@ -1,5 +1,6 @@
 package com.secmulher.modules.tasks.infra.repositories;
 
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -56,6 +57,10 @@ public interface TaskRepository extends JpaRepository<Task, UUID>, JpaSpecificat
     List<Task> findByGoalIdAndStatusNotIn(UUID goalId, Collection<TaskStatus> statuses);
 
     List<Task> findByParentIdAndStatusNotIn(UUID parentId, Collection<TaskStatus> statuses);
+
+    // Subtarefas abertas com prazo depois da data informada, o maior prazo primeiro
+    List<Task> findByParentIdAndStatusNotInAndDueDateAfterOrderByDueDateDesc(UUID parentId,
+        Collection<TaskStatus> statuses, LocalDate date);
 
     // Progresso: [id da meta ou da tarefa-mãe, status, quantidade]
     @Query("""
