@@ -51,6 +51,11 @@ public interface TaskRepository extends JpaRepository<Task, UUID>, JpaSpecificat
 
     boolean existsByParentIdAndStatusNotIn(UUID parentId, Collection<TaskStatus> statuses);
 
+    // Tarefas e subtarefas ainda abertas (cancelamento em cascata)
+    List<Task> findByGoalIdAndStatusNotIn(UUID goalId, Collection<TaskStatus> statuses);
+
+    List<Task> findByParentIdAndStatusNotIn(UUID parentId, Collection<TaskStatus> statuses);
+
     // Progresso: [id da meta ou da tarefa-mãe, status, quantidade]
     @Query("""
         select t.goal.id, t.status, count(t) from Task t

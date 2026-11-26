@@ -137,6 +137,8 @@ No primeiro início, se o banco não tiver nenhum usuário, o administrador defi
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:3000` | Origens do front autorizadas, separadas por vírgula |
 | `SEED_PASSWORD` | `Demo@2026` | Senha dos usuários de demonstração (profile `seed`) |
 | `AMENDMENTS_DEADLINE_ALERT_DAYS` | `30` | Emendas: vigência do Termo de Fomento que termina em até N dias aparece como `NEAR` (perto do prazo) |
+| `TASKS_IDLE_DAYS` | `7` | Tarefas: meta ou tarefa aberta sem atividade há N dias ou mais aparece como parada (`idle: true`) |
+| `TASKS_DEADLINE_ALERT_DAYS` | `3` | Tarefas: prazo em até N dias aparece como `NEAR` (perto do prazo) |
 
 Limite de upload: **20 MB** por arquivo.
 
@@ -190,9 +192,12 @@ src/main/java/com/secmulher/
     │   └── infra/
     │       ├── entities/           # Amendment, AmendmentSector, AmendmentSectorMember, AmendmentPendency, AmendmentActivity
     │       └── repositories/
-    └── tasks/                      # Trilha de metas (em construção: por enquanto, só o banco)
+    └── tasks/                      # Trilha de metas: metas, tarefas, subtarefas, pendências e histórico
+        ├── controllers/            # /tasks/goals, /tasks
         ├── domain/
-        │   └── access/             # TaskAccessService (permissão na categoria 'tasks' + responsáveis)
+        │   ├── access/             # TaskAccessService (permissão na categoria 'tasks' + responsáveis)
+        │   ├── dtos/
+        │   └── services/           # Metas, tarefas (cadastro e filtros), acompanhamento, histórico e status
         └── infra/
             ├── entities/           # TaskGoal, Task (tarefas e subtarefas), TaskPendency, TaskActivity
             └── repositories/
@@ -961,8 +966,6 @@ A lista completa de rotas, campos e colunas está no [`DICIONARIO.md`](DICIONARI
 
 Trilha de metas: cada **meta** reúne **tarefas** (título, prazo, prioridade, responsável), e cada tarefa pode ter **subtarefas** (um nível só). O acompanhamento segue o modelo das emendas: pendências (impedimento ou espera), pausa com motivo, status controlado pelo sistema e histórico de atividades imutável.
 
-> **Em construção:** por enquanto só o banco e os modelos. As rotas (`/tasks/...`) chegam na próxima entrega.
-
 ### Acesso
 
 Crie uma **categoria nativa** com `tableReference: "tasks"` (ex.: "Tarefas") e dê permissão nela. Administradores globais têm acesso total.
@@ -987,10 +990,46 @@ aberta, sem pendências e com subtarefas fechadas ──(concluir)──> COMPLE
 qualquer aberta ──(cancelar: encerra pendências e subtarefas)──> CANCELLED ──(reabrir)──> aberta
 ```
 
-- **Pausada** (`ON_HOLD`) é uma decisão, com motivo. **Parada** é calculada: aberta e sem atividade há N dias.
-- A meta só é concluída com todas as tarefas fechadas; o progresso dela é calculado pelas tarefas concluídas.
+- **Pausada** (`ON_HOLD`) é uma decisão, com motivo. **Parada** é calculada: aberta e sem atividade há `TASKS_IDLE_DAYS` dias (padrão 7), e vem em `idle`/`idleDays`.
+- Iniciar uma subtarefa inicia junto a tarefa-mãe. A tarefa só é concluída sem pendências abertas e com as subtarefas fechadas.
+- A meta só é concluída com todas as tarefas fechadas; cancelar a meta cancela as tarefas abertas. O progresso (`progress.percent`) conta as concluídas sobre as não canceladas.
+- Toda atividade vai para o histórico: o da meta (`GET /tasks/goals/{id}/timeline`) junta tudo o que aconteceu nas tarefas dela.
 
-As tabelas, colunas e regras estão no [`DICIONARIO.md`](DICIONARIO.md#tabelas-do-módulo-de-tarefas).
+### Uso típico
+
+```json
+POST /tasks/goals
+{ "title": "Campanha Agosto Lilás", "ownerUserId": "…", "startDate": "2026-08-01", "dueDate": "2026-08-31" }
+
+POST /tasks
+{ "goalId": "…", "title": "Material gráfico", "priority": "HIGH", "dueDate": "2026-08-10", "responsibleUserId": "…" }
+
+POST /tasks                                   // subtarefa
+{ "parentId": "…", "title": "Arte do cartaz" }
+
+POST /tasks/{id}/start
+POST /tasks/{id}/pendencies
+{ "kind": "WAITING", "description": "Aprovação da arte", "waitingOn": "Comunicação" }
+POST /tasks/{id}/hold
+{ "reason": "Aguardando definição da secretária" }
+POST /tasks/{id}/complete
+```
+
+### Filtros mais usados
+
+```
+GET /tasks/goals/{id}                                    # meta com tarefas e subtarefas (árvore)
+GET /tasks?mine=true&open=true&sort=DUE_DATE             # minhas tarefas em aberto, prazo mais próximo primeiro
+GET /tasks?overdue=true                                  # atrasadas
+GET /tasks?idleDays=7&sort=IDLE                          # paradas há 7 dias ou mais
+GET /tasks?pending=true&sort=OLDEST_PENDENCY             # aguardando ou com impedimento
+GET /tasks?status=ON_HOLD                                # pausadas
+GET /tasks?goalId=…&level=ROOT&sort=POSITION             # tarefas da meta, sem subtarefas
+GET /tasks/summary?mine=true                             # contadores para o painel
+GET /tasks/goals?open=true&sort=DUE_DATE                 # metas abertas
+```
+
+A lista completa de rotas, campos e colunas está no [`DICIONARIO.md`](DICIONARIO.md#tarefas-1).
 
 ---
 

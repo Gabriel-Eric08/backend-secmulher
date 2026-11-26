@@ -83,6 +83,30 @@ public class TaskAccessService {
         return user;
     }
 
+    // Criar tarefa na meta: criação na categoria, ou leitura + dono da meta
+    @Transactional(readOnly = true)
+    public User requireCreateIn(TaskGoal goal) {
+        CategoryAccess access = access().requireRead();
+        User user = accessControl.requireUser();
+        if (!access.canCreate() && !isOwner(goal, user)) {
+            throw new ForbiddenException("Sem permissão para criar tarefas nesta meta: é preciso ter criação na "
+                + "categoria ou ser o responsável pela meta");
+        }
+        return user;
+    }
+
+    // Criar subtarefa: criação na categoria, ou leitura + responsável pela tarefa-mãe ou dono da meta
+    @Transactional(readOnly = true)
+    public User requireCreateSubtask(Task parent) {
+        CategoryAccess access = access().requireRead();
+        User user = accessControl.requireUser();
+        if (!access.canCreate() && !isResponsible(parent, user)) {
+            throw new ForbiddenException("Sem permissão para criar subtarefas nesta tarefa: é preciso ter criação "
+                + "na categoria ou ser responsável pela tarefa ou pela meta");
+        }
+        return user;
+    }
+
     public static boolean isOwner(TaskGoal goal, User user) {
         return goal != null && goal.getOwner() != null && Objects.equals(goal.getOwner().getId(), user.getId());
     }
