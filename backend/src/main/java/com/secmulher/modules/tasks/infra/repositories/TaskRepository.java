@@ -88,6 +88,16 @@ public interface TaskRepository extends JpaRepository<Task, UUID>, JpaSpecificat
     @Query("select distinct u from Task t join t.responsibleUser u where t.goal.id = :goalId order by u.name")
     List<User> findResponsibleUsersByGoalId(UUID goalId);
 
+    // Nomes de responsável (texto livre) já usados: sugestões ao atribuir e filtro do front
+    @Query("select distinct t.responsibleName from Task t where t.responsibleName is not null order by t.responsibleName")
+    List<String> findResponsibleNames();
+
+    @Query("""
+        select distinct t.responsibleName from Task t
+        where t.responsibleName is not null and t.goal.id = :goalId order by t.responsibleName
+        """)
+    List<String> findResponsibleNamesByGoalId(UUID goalId);
+
     // Próxima posição livre dentro da meta (tarefas) ou da tarefa-mãe (subtarefas)
     @Query("select coalesce(max(t.position) + 1, 0) from Task t where t.goal.id = :goalId and t.parent is null")
     int nextRootPosition(UUID goalId);

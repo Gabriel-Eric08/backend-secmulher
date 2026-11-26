@@ -609,6 +609,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     due_date DATE,                                   -- Prazo da tarefa
     status VARCHAR(20) NOT NULL DEFAULT 'TODO',
     responsible_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    responsible_name VARCHAR(255),                   -- Responsável em texto livre (pode não ser usuário do sistema)
     position INTEGER NOT NULL DEFAULT 0,             -- Ordem dentro da meta (tarefas) ou da tarefa-mãe (subtarefas)
     started_at TIMESTAMP WITH TIME ZONE,             -- Quando foi iniciada (TODO -> IN_PROGRESS)
     hold_reason TEXT,                                -- Motivo da pausa (enquanto ON_HOLD)
@@ -629,6 +630,11 @@ CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id, position);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_due_date ON tasks(due_date);
 CREATE INDEX IF NOT EXISTS idx_tasks_responsible ON tasks(responsible_user_id);
+-- Responsável em texto livre: bancos criados antes da coluna recebem-na e herdam o nome do usuário vinculado
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS responsible_name VARCHAR(255);
+UPDATE tasks t SET responsible_name = u.name FROM users u
+    WHERE t.responsible_name IS NULL AND t.responsible_user_id = u.id;
+CREATE INDEX IF NOT EXISTS idx_tasks_responsible_name ON tasks(lower(responsible_name));
 CREATE INDEX IF NOT EXISTS idx_tasks_last_activity ON tasks(last_activity_at);
 
 -- Pendências da tarefa: impedimento (IMPEDIMENT) ou espera (WAITING). Abertas enquanto resolved_at for nulo

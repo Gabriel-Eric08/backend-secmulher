@@ -103,9 +103,12 @@ public class TaskService {
         access.requireRead();
         List<User> responsibles = goalId != null ? taskRepository.findResponsibleUsersByGoalId(goalId)
             : taskRepository.findResponsibleUsers();
+        List<String> names = goalId != null ? taskRepository.findResponsibleNamesByGoalId(goalId)
+            : taskRepository.findResponsibleNames();
         return new TaskOptionsResponse(
             goalRepository.findAllForOptions().stream().map(TaskMapper::goalSummary).toList(),
             responsibles.stream().map(TaskMapper::user).toList(),
+            names,
             goalRepository.findOwners().stream().map(TaskMapper::user).toList()
         );
     }
@@ -128,7 +131,7 @@ public class TaskService {
 
     // Contadores para o painel (tarefas e subtarefas). goalId e responsável valem para todos os números
     @Transactional(readOnly = true)
-    public TaskSummaryResponse summary(UUID goalId, UUID responsibleUserId, Boolean mine) {
+    public TaskSummaryResponse summary(UUID goalId, UUID responsibleUserId, String responsibleName, Boolean mine) {
         access.requireRead();
         UUID responsible = Boolean.TRUE.equals(mine) ? access.requireUser().getId() : responsibleUserId;
         int idleDays = mapper.idleDays();
@@ -136,7 +139,7 @@ public class TaskService {
 
         Map<TaskStatus, Long> byStatus = new EnumMap<>(TaskStatus.class);
         for (TaskStatus status : TaskStatus.values()) {
-            byStatus.put(status, count(scope(goalId, List.of(status), null, null, null), responsible));
+            byStatus.put(status, count(scope(goalId, responsibleName, List.of(status), null, null, null), responsible));
         }
         long total = byStatus.values().stream().mapToLong(Long::longValue).sum();
         long closed = byStatus.get(TaskStatus.COMPLETED) + byStatus.get(TaskStatus.CANCELLED);
@@ -146,10 +149,10 @@ public class TaskService {
             byStatus,
             total - closed,
             pending,
-            count(scope(goalId, null, null, null, true), responsible),
-            count(scope(goalId, null, null, alertDays, null), responsible),
+            count(scope(goalId, responsibleName, null, null, null, true), responsible),
+            count(scope(goalId, responsibleName, null, null, alertDays, null), responsible),
             alertDays,
-            count(scope(goalId, null, idleDays, null, null), responsible),
+            count(scope(goalId, responsibleName, null, idleDays, null, null), responsible),
             idleDays
         );
     }
@@ -158,10 +161,10 @@ public class TaskService {
         return taskRepository.count(spec(filter, responsible, false));
     }
 
-    private static TaskFilter scope(UUID goalId, List<TaskStatus> status, Integer idleDays, Integer dueWithinDays,
-            Boolean overdue) {
-        return new TaskFilter(goalId, null, TaskLevel.ALL, status, null, null, null, null, null, null, idleDays,
-            dueWithinDays, overdue, null);
+    private static TaskFilter scope(UUID goalId, String responsibleName, List<TaskStatus> status, Integer idleDays,
+            Integer dueWithinDays, Boolean overdue) {
+        return new TaskFilter(goalId, null, TaskLevel.ALL, status, null, null, null, null, null, responsibleName, null,
+            idleDays, dueWithinDays, overdue, null);
     }
 
     // ---------------------------------------------------------------- cadastro
@@ -297,6 +300,10 @@ public class TaskService {
         task.setDueDate(request.dueDate());
         task.setResponsibleUser(TaskRules.resolveUser(userRepository, task.getResponsibleUser(),
             request.responsibleUserId()));
+        // Texto livre; sem ele, fica o nome do usuário vinculado (se houver)
+        String name = TaskMapper.normalize(request.responsibleName());
+        task.setResponsibleName(name != null ? name
+            : task.getResponsibleUser() != null ? task.getResponsibleUser().getName() : null);
         if (request.position() != null) {
             task.setPosition(request.position());
         }
@@ -309,7 +316,7 @@ public class TaskService {
         values.put("priority", task.getPriority());
         values.put("startDate", task.getStartDate());
         values.put("dueDate", task.getDueDate());
-        values.put("responsibleUser", task.getResponsibleUser() != null ? task.getResponsibleUser().getName() : null);
+        values.put("responsibleName", task.getResponsibleName());
         values.put("position", task.getPosition());
         return values;
     }
@@ -362,6 +369,10 @@ public class TaskService {
             if (responsible != null) {
                 predicates.add(cb.equal(root.get("responsibleUser").get("id"), responsible));
             }
+            String name = TaskMapper.normalize(f.responsibleName());
+            if (name != null) {
+                predicates.add(cb.equal(cb.lower(root.get("responsibleName")), name.toLowerCase(Locale.ROOT)));
+            }
             if (f.idleDays() != null) {
                 // Parada há pelo menos N dias: última atividade antes do início de (hoje - N + 1)
                 LocalDateTime limit = today.minusDays(Math.max(f.idleDays(), 0) - 1L).atStartOfDay();
@@ -376,7 +387,8 @@ public class TaskService {
                 Predicate overdue = cb.and(cb.isNotNull(root.get("dueDate")), cb.lessThan(root.get("dueDate"), today), open);
                 predicates.add(f.overdue() ? overdue : cb.not(overdue));
             }
-            TaskRules.addContains(predicates, cb, List.of(root.get("title"), root.get("description")), f.q());
+            TaskRules.addContains(predicates, cb,
+                List.of(root.get("title"), root.get("description"), root.get("responsibleName")), f.q());
             return cb.and(predicates.toArray(Predicate[]::new));
         };
     }

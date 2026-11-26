@@ -115,6 +115,7 @@ public final class TaskDtos {
         LocalDate startDate,
         LocalDate dueDate,
         UUID responsibleUserId,
+        @Size(max = 255) String responsibleName,
         @Min(value = 0, message = "não pode ser negativa") Integer position,
         @Size(max = 2000) String comment
     ) {}
@@ -133,6 +134,7 @@ public final class TaskDtos {
         TaskStatus status,
         String statusLabel,
         UserSummary responsibleUser,
+        String responsibleName,
         Integer position,
         LocalDateTime startedAt,
         String holdReason,
@@ -181,6 +183,7 @@ public final class TaskDtos {
         TaskPendencyKind pendencyKind,
         List<TaskPriority> priority,
         UUID responsibleUserId,
+        String responsibleName,
         Boolean mine,
         Integer idleDays,
         Integer dueWithinDays,
@@ -201,10 +204,12 @@ public final class TaskDtos {
         int idleDays
     ) {}
 
-    // Valores já usados, para montar os filtros do front. Com goalId, responsibleUsers fica só com os da meta
+    // Valores já usados, para montar os filtros do front. Com goalId, responsibleUsers e responsibleNames ficam
+    // só com os da meta. responsibleNames: nomes de responsável (texto livre) já usados, para sugestões
     public record TaskOptionsResponse(
         List<GoalSummary> goals,
         List<UserSummary> responsibleUsers,
+        List<String> responsibleNames,
         List<UserSummary> goalOwners
     ) {}
 

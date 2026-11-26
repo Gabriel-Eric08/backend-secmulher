@@ -145,6 +145,7 @@ public class TaskMapper {
             t.getStatus(),
             t.getStatus().getLabel(),
             user(t.getResponsibleUser()),
+            t.getResponsibleName(),
             t.getPosition(),
             t.getStartedAt(),
             t.getHoldReason(),

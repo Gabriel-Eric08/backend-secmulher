@@ -75,6 +75,10 @@ public class Task {
     @JoinColumn(name = "responsible_user_id")
     private User responsibleUser;
 
+    // Responsável em texto livre (pode não ser usuário do sistema)
+    @Column(name = "responsible_name", length = 255)
+    private String responsibleName;
+
     // Ordem dentro da meta (tarefas) ou da tarefa-mãe (subtarefas)
     @Column(name = "position", nullable = false)
     private Integer position;

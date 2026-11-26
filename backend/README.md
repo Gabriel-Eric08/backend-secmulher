@@ -994,6 +994,7 @@ qualquer aberta ──(cancelar: encerra pendências e subtarefas)──> CANCEL
 - Iniciar uma subtarefa inicia junto a tarefa-mãe. A tarefa só é concluída sem pendências abertas e com as subtarefas fechadas.
 - Prazos encaixados: a tarefa não passa do prazo da meta, e a subtarefa não passa do prazo da meta nem do da tarefa-mãe. Para antecipar o prazo da meta ou da tarefa, ajuste antes o das tarefas/subtarefas abertas (422).
 - A meta só é concluída com todas as tarefas fechadas; cancelar a meta cancela as tarefas abertas. O progresso (`progress.percent`) conta as concluídas sobre as não canceladas.
+- **Responsável**: `responsibleName` é texto livre e pode não ser usuário do sistema. As sugestões vêm de `GET /tasks/options` (`responsibleNames`). Para a pessoa ganhar as permissões de responsável e aparecer em `mine`, informe também `responsibleUserId`.
 - Toda atividade vai para o histórico: o da meta (`GET /tasks/goals/{id}/timeline`) junta tudo o que aconteceu nas tarefas dela.
 
 ### Uso típico
@@ -1003,7 +1004,7 @@ POST /tasks/goals
 { "title": "Campanha Agosto Lilás", "ownerUserId": "…", "startDate": "2026-08-01", "dueDate": "2026-08-31" }
 
 POST /tasks
-{ "goalId": "…", "title": "Material gráfico", "priority": "HIGH", "dueDate": "2026-08-10", "responsibleUserId": "…" }
+{ "goalId": "…", "title": "Material gráfico", "priority": "HIGH", "dueDate": "2026-08-10", "responsibleName": "Ana (Comunicação)" }
 
 POST /tasks                                   // subtarefa
 { "parentId": "…", "title": "Arte do cartaz" }

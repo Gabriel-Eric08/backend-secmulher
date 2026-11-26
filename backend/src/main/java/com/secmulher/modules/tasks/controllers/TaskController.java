@@ -66,6 +66,7 @@ public class TaskController {
             @RequestParam(required = false) TaskPendencyKind pendencyKind,
             @RequestParam(required = false) List<TaskPriority> priority,
             @RequestParam(required = false) UUID responsibleUserId,
+            @RequestParam(required = false) String responsibleName,
             @RequestParam(required = false) Boolean mine,
             @RequestParam(required = false) Integer idleDays,
             @RequestParam(required = false) Integer dueWithinDays,
@@ -73,7 +74,7 @@ public class TaskController {
             @RequestParam(required = false) String q,
             @RequestParam(required = false) TaskSort sort) {
         TaskFilter filter = new TaskFilter(goalId, parentId, level, status, open, pending, pendencyKind, priority,
-            responsibleUserId, mine, idleDays, dueWithinDays, overdue, q);
+            responsibleUserId, responsibleName, mine, idleDays, dueWithinDays, overdue, q);
         return taskService.search(filter, sort);
     }
 
@@ -82,8 +83,9 @@ public class TaskController {
     public TaskSummaryResponse summary(
             @RequestParam(required = false) UUID goalId,
             @RequestParam(required = false) UUID responsibleUserId,
+            @RequestParam(required = false) String responsibleName,
             @RequestParam(required = false) Boolean mine) {
-        return taskService.summary(goalId, responsibleUserId, mine);
+        return taskService.summary(goalId, responsibleUserId, responsibleName, mine);
     }
 
     // Valores já usados (metas, responsáveis, donos), para montar os filtros. goalId limita os responsáveis
