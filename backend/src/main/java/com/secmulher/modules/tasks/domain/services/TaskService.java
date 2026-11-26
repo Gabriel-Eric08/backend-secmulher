@@ -26,6 +26,7 @@ import com.secmulher.modules.tasks.domain.access.TaskAccessService;
 import com.secmulher.modules.tasks.domain.dtos.TaskDtos.AccessResponse;
 import com.secmulher.modules.tasks.domain.dtos.TaskDtos.TaskFilter;
 import com.secmulher.modules.tasks.domain.dtos.TaskDtos.TaskLevel;
+import com.secmulher.modules.tasks.domain.dtos.TaskDtos.TaskOptionsResponse;
 import com.secmulher.modules.tasks.domain.dtos.TaskDtos.TaskRequest;
 import com.secmulher.modules.tasks.domain.dtos.TaskDtos.TaskResponse;
 import com.secmulher.modules.tasks.domain.dtos.TaskDtos.TaskSort;
@@ -87,6 +88,20 @@ public class TaskService {
         CategoryAccess categoryAccess = access.access();
         return new AccessResponse(categoryAccess.canRead(), categoryAccess.canCreate(), categoryAccess.canUpdate(),
             categoryAccess.canDelete());
+    }
+
+    // Valores já usados nos filtros. goalId (opcional) limita os responsáveis aos das tarefas daquela meta.
+    // Não há escopo por usuário no módulo: quem tem leitura vê todas as metas e tarefas
+    @Transactional(readOnly = true)
+    public TaskOptionsResponse options(UUID goalId) {
+        access.requireRead();
+        List<User> responsibles = goalId != null ? taskRepository.findResponsibleUsersByGoalId(goalId)
+            : taskRepository.findResponsibleUsers();
+        return new TaskOptionsResponse(
+            goalRepository.findAllForOptions().stream().map(TaskMapper::goalSummary).toList(),
+            responsibles.stream().map(TaskMapper::user).toList(),
+            goalRepository.findOwners().stream().map(TaskMapper::user).toList()
+        );
     }
 
     @Transactional(readOnly = true)

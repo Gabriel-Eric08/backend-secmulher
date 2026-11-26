@@ -201,6 +201,13 @@ public final class TaskDtos {
         int idleDays
     ) {}
 
+    // Valores já usados, para montar os filtros do front. Com goalId, responsibleUsers fica só com os da meta
+    public record TaskOptionsResponse(
+        List<GoalSummary> goals,
+        List<UserSummary> responsibleUsers,
+        List<UserSummary> goalOwners
+    ) {}
+
     // ---------------------------------------------------------------- acompanhamento
 
     // occurredAt: quando aconteceu (padrão agora; não pode ser no futuro)

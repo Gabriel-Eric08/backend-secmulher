@@ -1027,7 +1027,11 @@ GET /tasks?status=ON_HOLD                                # pausadas
 GET /tasks?goalId=…&level=ROOT&sort=POSITION             # tarefas da meta, sem subtarefas
 GET /tasks/summary?mine=true                             # contadores para o painel
 GET /tasks/goals?open=true&sort=DUE_DATE                 # metas abertas
+GET /tasks/options                                       # metas, responsáveis e donos já usados (para os filtros)
+GET /tasks/options?goalId=…                              # idem, com os responsáveis só daquela meta
 ```
+
+Diferente de emendas, tarefas não têm setor: quem tem leitura vê todas as metas e tarefas, então as opções dos filtros não são recortadas por usuário, só pela meta (`goalId`).
 
 A lista completa de rotas, campos e colunas está no [`DICIONARIO.md`](DICIONARIO.md#tarefas-1).
 

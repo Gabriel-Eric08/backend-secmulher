@@ -28,6 +28,7 @@ import com.secmulher.modules.tasks.domain.dtos.TaskDtos.ResumeRequest;
 import com.secmulher.modules.tasks.domain.dtos.TaskDtos.StartRequest;
 import com.secmulher.modules.tasks.domain.dtos.TaskDtos.TaskFilter;
 import com.secmulher.modules.tasks.domain.dtos.TaskDtos.TaskLevel;
+import com.secmulher.modules.tasks.domain.dtos.TaskDtos.TaskOptionsResponse;
 import com.secmulher.modules.tasks.domain.dtos.TaskDtos.TaskRequest;
 import com.secmulher.modules.tasks.domain.dtos.TaskDtos.TaskResponse;
 import com.secmulher.modules.tasks.domain.dtos.TaskDtos.TaskSort;
@@ -83,6 +84,12 @@ public class TaskController {
             @RequestParam(required = false) UUID responsibleUserId,
             @RequestParam(required = false) Boolean mine) {
         return taskService.summary(goalId, responsibleUserId, mine);
+    }
+
+    // Valores já usados (metas, responsáveis, donos), para montar os filtros. goalId limita os responsáveis
+    @GetMapping("/options")
+    public TaskOptionsResponse options(@RequestParam(required = false) UUID goalId) {
+        return taskService.options(goalId);
     }
 
     // Permissões do usuário logado na categoria do módulo

@@ -927,6 +927,7 @@ Acesso pela categoria nativa com `table_reference = 'tasks'`. Datas `AAAA-MM-DD`
 | `POST` | `/tasks/goals/{id}/reopen` | gestor da meta | Reabre meta concluída ou cancelada: `reason` (obrigatório). |
 | `GET` | `/tasks` | leitura | Lista tarefas e subtarefas com filtros (abaixo) e `sort` (`TaskSort`). Sem `subtasks` na resposta. |
 | `GET` | `/tasks/summary?goalId=&responsibleUserId=&mine=` | leitura | Contadores (tarefas e subtarefas): `total`, `byStatus`, `open`, `pending`, `overdue`, `nearDue` (com `deadlineAlertDays`) e `idle` (com `idleDays`). |
+| `GET` | `/tasks/options?goalId=` | leitura | Valores já usados, para montar os filtros: `goals` (`id`, `title`, `status`, em ordem alfabética), `responsibleUsers` (`id`, `name`; com `goalId`, só os responsáveis das tarefas daquela meta) e `goalOwners` (`id`, `name`). |
 | `GET` | `/tasks/{id}` | leitura | Uma tarefa com as `subtasks`. |
 | `GET` | `/tasks/{id}/timeline` | leitura | Histórico da tarefa e das subtarefas (mais recente primeiro). |
 | `GET` | `/tasks/{id}/pendencies?open=` | leitura | Pendências (`open=true` só abertas, `false` só resolvidas). |
@@ -946,6 +947,8 @@ Acesso pela categoria nativa com `table_reference = 'tasks'`. Datas `AAAA-MM-DD`
 **Filtros de `GET /tasks/goals`** (opcionais, combinados com "e"): `status` (um ou vários), `open`, `ownerUserId`, `mine` (dono = usuário logado), `idleDays` (parada há N dias ou mais), `dueWithinDays` (prazo entre hoje e hoje + N), `overdue` (atrasada), `q` (contém, em título e descrição).
 
 **Filtros de `GET /tasks`** (opcionais, combinados com "e"): `goalId`, `parentId` (subtarefas de uma tarefa), `level` (`TaskLevel`), `status` e `priority` (um ou vários), `open`, `pending` (aguardando ou com impedimento), `pendencyKind` (com pendência aberta daquele tipo), `responsibleUserId`, `mine` (responsável = usuário logado), `idleDays`, `dueWithinDays`, `overdue`, `q` (contém, em título e descrição). `idleDays`, `dueWithinDays` e `overdue` só trazem tarefas/metas abertas.
+
+**Sem escopo por usuário:** diferente de emendas, o módulo não tem setores. Quem tem leitura vê todas as metas e tarefas, então listagem, painel e `options` não são recortados por usuário; o recorte das opções é pela meta (`goalId`).
 
 **Validações:** prazo antes do início (400); datas informadas (`occurredAt`, `startedAt`, `openedAt`, `resolvedAt`, `completedAt`) não podem ser no futuro (400); resolução antes da abertura (422); responsável novo precisa ser usuário ativo (422). As mudanças de status entram em `changes.status` no histórico.
 

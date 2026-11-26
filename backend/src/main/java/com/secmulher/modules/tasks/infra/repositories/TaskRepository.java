@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 
+import com.secmulher.modules.core.infra.entities.User;
 import com.secmulher.modules.tasks.infra.entities.Task;
 import com.secmulher.modules.tasks.infra.entities.enums.TaskStatus;
 
@@ -70,6 +71,13 @@ public interface TaskRepository extends JpaRepository<Task, UUID>, JpaSpecificat
         group by t.parent.id, t.status
         """)
     List<Object[]> countSubtasksByParentAndStatus(Collection<UUID> parentIds);
+
+    // Responsáveis já usados (filtros do front): em todas as tarefas ou só nas de uma meta
+    @Query("select distinct u from Task t join t.responsibleUser u order by u.name")
+    List<User> findResponsibleUsers();
+
+    @Query("select distinct u from Task t join t.responsibleUser u where t.goal.id = :goalId order by u.name")
+    List<User> findResponsibleUsersByGoalId(UUID goalId);
 
     // Próxima posição livre dentro da meta (tarefas) ou da tarefa-mãe (subtarefas)
     @Query("select coalesce(max(t.position) + 1, 0) from Task t where t.goal.id = :goalId and t.parent is null")
