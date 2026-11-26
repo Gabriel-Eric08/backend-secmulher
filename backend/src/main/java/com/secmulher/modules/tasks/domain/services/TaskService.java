@@ -56,12 +56,13 @@ import jakarta.persistence.criteria.Subquery;
 //   - não se cria tarefa em meta fechada nem subtarefa em tarefa fechada (422);
 //   - alterar exige edição na categoria ou ser responsável (tarefa, tarefa-mãe ou meta) (403);
 //   - tarefa fechada não é editada: reabra antes (422);
-//   - prazo da subtarefa não passa do prazo da tarefa-mãe, e o prazo da tarefa não fica antes do de uma
-//     subtarefa aberta (422); sem prazo de um dos lados, não há limite;
+//   - prazo da tarefa ou subtarefa não passa do prazo da meta; prazo da subtarefa não passa do prazo da
+//     tarefa-mãe, e o prazo da tarefa não fica antes do de uma subtarefa aberta (422); sem prazo de um dos
+//     lados, não há limite;
 //   - toda alteração de campo vai para o histórico com o valor antigo e o novo.
 @Service
 public class TaskService {
-    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final DateTimeFormatter DATE = TaskRules.DATE;
 
     final TaskRepository taskRepository;
     final TaskGoalRepository goalRepository;
@@ -195,6 +196,7 @@ public class TaskService {
         }
         TaskGoalService.requireOpen(goal, "receber tarefas");
         TaskRules.requirePeriod(request.startDate(), request.dueDate());
+        TaskRules.requireWithinGoalDue(goal, request.dueDate(), parent != null);
         requireWithinParentDue(parent, request.dueDate());
 
         LocalDateTime now = LocalDateTime.now();
@@ -228,6 +230,7 @@ public class TaskService {
         User user = access.requireManage(task);
         TaskTrackingService.requireOpen(task, "ser editada");
         TaskRules.requirePeriod(request.startDate(), request.dueDate());
+        TaskRules.requireWithinGoalDue(task.getGoal(), request.dueDate(), task.isSubtask());
         if (task.isSubtask()) {
             requireWithinParentDue(task.getParent(), request.dueDate());
         } else {

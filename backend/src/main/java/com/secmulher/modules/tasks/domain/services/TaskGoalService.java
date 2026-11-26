@@ -45,6 +45,7 @@ import jakarta.persistence.criteria.Predicate;
 // Metas: consultas, cadastro e ciclo de vida.
 //   - alterar, anotar, pausar, retomar, concluir, cancelar e reabrir exigem edição na categoria ou ser o dono (403);
 //   - meta concluída ou cancelada não é editada nem pausada: reabra antes (422); anotação é sempre permitida;
+//   - o prazo da meta não fica antes do prazo de uma tarefa ou subtarefa aberta (422);
 //   - pausar só meta em andamento, retomar só meta pausada (422);
 //   - concluir exige todas as tarefas fechadas (422);
 //   - cancelar cancela junto as tarefas e subtarefas abertas (encerrando as pendências delas);
@@ -143,6 +144,7 @@ public class TaskGoalService {
         User user = access.requireManage(goal);
         requireOpen(goal, "ser editada");
         TaskRules.requirePeriod(request.startDate(), request.dueDate());
+        requireTasksWithinDue(goal, request.dueDate());
 
         Map<String, Object> before = snapshot(goal);
         apply(goal, request);
@@ -165,6 +167,21 @@ public class TaskGoalService {
     public void delete(UUID id) {
         access.requireDelete();
         goalRepository.delete(getGoal(id));
+    }
+
+    // Prazo da meta não pode ficar antes do prazo de uma tarefa ou subtarefa aberta (422)
+    private void requireTasksWithinDue(TaskGoal goal, LocalDate dueDate) {
+        if (dueDate == null) {
+            return;
+        }
+        List<Task> later = taskRepository.findByGoalIdAndStatusNotInAndDueDateAfterOrderByDueDateDesc(goal.getId(),
+            TaskRules.CLOSED_TASK, dueDate);
+        if (!later.isEmpty()) {
+            Task last = later.getFirst();
+            throw new BusinessException("O prazo da meta (" + TaskRules.DATE.format(dueDate) + ") não pode ficar antes do "
+                + "prazo de " + later.size() + " tarefa(s) ou subtarefa(s) aberta(s). A mais tardia: \"" + last.getTitle()
+                + "\" (" + TaskRules.DATE.format(last.getDueDate()) + "). Ajuste o prazo delas antes");
+        }
     }
 
     private void apply(TaskGoal goal, GoalRequest request) {

@@ -509,7 +509,7 @@ task_goals 1─N tasks 1─N tasks (subtarefas, parent_id)
 | `description` | TEXT | não | Descrição. |
 | `owner_user_id` | UUID → `users` | não | Responsável pela meta: altera a meta e acompanha todas as tarefas dela. |
 | `start_date` | DATE | não | Início previsto. |
-| `due_date` | DATE | não | Prazo da meta (≥ `start_date`, `ck_task_goals_period`). |
+| `due_date` | DATE | não | Prazo da meta (≥ `start_date`, `ck_task_goals_period`). Limita o prazo das tarefas e subtarefas dela. |
 | `status` | VARCHAR(20) | sim | Situação (`TaskGoalStatus`). Padrão `ACTIVE`. |
 | `hold_reason` | TEXT | não | Motivo da pausa, enquanto `ON_HOLD`. |
 | `on_hold_since` | TIMESTAMPTZ | não | Desde quando está pausada. |
@@ -553,7 +553,9 @@ task_goals 1─N tasks 1─N tasks (subtarefas, parent_id)
 
 **Regras:**
 - subtarefa não pode ter subtarefa e fica na mesma meta da tarefa-mãe (422);
-- o prazo da subtarefa não pode passar do prazo da tarefa-mãe, e o prazo da tarefa não pode ficar antes do prazo de uma subtarefa aberta (422). Sem prazo de um dos lados, não há limite; subtarefas concluídas ou canceladas não contam;
+- o prazo da tarefa ou subtarefa não pode passar do prazo da meta, e o prazo da meta não pode ficar antes do prazo de uma tarefa ou subtarefa aberta (422);
+- o prazo da subtarefa não pode passar do prazo da tarefa-mãe, e o prazo da tarefa não pode ficar antes do prazo de uma subtarefa aberta (422);
+- nas duas regras de prazo, sem prazo de um dos lados não há limite, e tarefas e subtarefas concluídas ou canceladas não contam;
 - não se cria tarefa em meta concluída ou cancelada, nem subtarefa em tarefa fechada (422);
 - iniciar uma subtarefa inicia junto a tarefa-mãe que ainda não foi iniciada;
 - concluir a tarefa exige zero pendências abertas e todas as subtarefas fechadas (422); concluir tira a pausa;
@@ -951,7 +953,7 @@ Acesso pela categoria nativa com `table_reference = 'tasks'`. Datas `AAAA-MM-DD`
 
 **Sem escopo por usuário:** diferente de emendas, o módulo não tem setores. Quem tem leitura vê todas as metas e tarefas, então listagem, painel e `options` não são recortados por usuário; o recorte das opções é pela meta (`goalId`).
 
-**Validações:** prazo antes do início (400); prazo da subtarefa depois do prazo da tarefa-mãe, ou prazo da tarefa antes do de uma subtarefa aberta (422); datas informadas (`occurredAt`, `startedAt`, `openedAt`, `resolvedAt`, `completedAt`) não podem ser no futuro (400); resolução antes da abertura (422); responsável novo precisa ser usuário ativo (422). As mudanças de status entram em `changes.status` no histórico.
+**Validações:** prazo antes do início (400); prazo da tarefa ou subtarefa depois do prazo da meta, ou prazo da meta antes do de uma tarefa ou subtarefa aberta (422); prazo da subtarefa depois do prazo da tarefa-mãe, ou prazo da tarefa antes do de uma subtarefa aberta (422); datas informadas (`occurredAt`, `startedAt`, `openedAt`, `resolvedAt`, `completedAt`) não podem ser no futuro (400); resolução antes da abertura (422); responsável novo precisa ser usuário ativo (422). As mudanças de status entram em `changes.status` no histórico.
 
 **Campos de resposta da meta:** `id`, `title`, `description`, `owner` (`id`, `name`), `startDate`, `dueDate`, `status`, `statusLabel`, `holdReason`, `onHoldSince`, `lastActivityAt`, `idleDays`, `idle` (parada), `daysToDue` (negativo = atrasada), `deadlineStatus`, `progress` (`total`, `completed`, `cancelled`, `percent` das tarefas; `percent` nulo sem tarefas a contar), `completedAt`/`completedBy`, `cancelledAt`/`cancelledBy`, `createdBy`, `createdAt`, `updatedAt`.
 

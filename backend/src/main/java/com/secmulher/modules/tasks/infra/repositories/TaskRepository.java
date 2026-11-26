@@ -58,6 +58,10 @@ public interface TaskRepository extends JpaRepository<Task, UUID>, JpaSpecificat
 
     List<Task> findByParentIdAndStatusNotIn(UUID parentId, Collection<TaskStatus> statuses);
 
+    // Tarefas e subtarefas abertas da meta com prazo depois da data informada, o maior prazo primeiro
+    List<Task> findByGoalIdAndStatusNotInAndDueDateAfterOrderByDueDateDesc(UUID goalId,
+        Collection<TaskStatus> statuses, LocalDate date);
+
     // Subtarefas abertas com prazo depois da data informada, o maior prazo primeiro
     List<Task> findByParentIdAndStatusNotInAndDueDateAfterOrderByDueDateDesc(UUID parentId,
         Collection<TaskStatus> statuses, LocalDate date);

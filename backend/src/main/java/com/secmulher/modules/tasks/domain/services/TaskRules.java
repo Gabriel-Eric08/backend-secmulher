@@ -1,6 +1,7 @@
 package com.secmulher.modules.tasks.domain.services;
 
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -12,6 +13,7 @@ import com.secmulher.modules.core.domain.exceptions.FieldValidationException;
 import com.secmulher.modules.core.domain.exceptions.NotFoundException;
 import com.secmulher.modules.core.infra.entities.User;
 import com.secmulher.modules.core.infra.repositories.UserRepository;
+import com.secmulher.modules.tasks.infra.entities.TaskGoal;
 import com.secmulher.modules.tasks.infra.entities.enums.TaskGoalStatus;
 import com.secmulher.modules.tasks.infra.entities.enums.TaskStatus;
 
@@ -25,7 +27,20 @@ final class TaskRules {
     static final List<TaskStatus> PENDING_TASK = List.of(TaskStatus.WAITING, TaskStatus.BLOCKED);
     static final List<TaskGoalStatus> CLOSED_GOAL = List.of(TaskGoalStatus.COMPLETED, TaskGoalStatus.CANCELLED);
 
+    static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
     private TaskRules() {}
+
+    // Prazo da tarefa ou subtarefa não passa do prazo da meta (sem prazo de um dos lados, não há limite) (422)
+    static void requireWithinGoalDue(TaskGoal goal, LocalDate dueDate, boolean subtask) {
+        if (goal == null || goal.getDueDate() == null || dueDate == null) {
+            return;
+        }
+        if (dueDate.isAfter(goal.getDueDate())) {
+            throw new BusinessException("O prazo da " + (subtask ? "subtarefa" : "tarefa") + " (" + DATE.format(dueDate)
+                + ") não pode passar do prazo da meta \"" + goal.getTitle() + "\" (" + DATE.format(goal.getDueDate()) + ")");
+        }
+    }
 
     // Prazo não pode ser antes do início (400)
     static void requirePeriod(LocalDate startDate, LocalDate dueDate) {
