@@ -561,3 +561,114 @@ CREATE TABLE IF NOT EXISTS amendment_activities (
 );
 CREATE INDEX IF NOT EXISTS idx_amendment_activities_amendment ON amendment_activities(amendment_id, occurred_at);
 CREATE INDEX IF NOT EXISTS idx_amendment_activities_user ON amendment_activities(user_id);
+
+-- ==============================================================================
+-- 8. MÓDULO DE TAREFAS (modules/tasks)
+-- ==============================================================================
+-- Acesso pela categoria nativa com table_reference = 'tasks'.
+-- Trilha de metas: cada meta reúne tarefas, e cada tarefa pode ter subtarefas (um nível só).
+-- Quem tem leitura na categoria também atualiza as tarefas sob sua responsabilidade (e as subtarefas
+-- delas) e as tarefas das metas de que é dono.
+
+-- Metas (trilhas). status: ACTIVE, ON_HOLD (pausada, com motivo), COMPLETED, CANCELLED
+CREATE TABLE IF NOT EXISTS task_goals (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    title VARCHAR(255) NOT NULL,
+    description TEXT,
+    owner_user_id UUID REFERENCES users(id) ON DELETE SET NULL,   -- Responsável pela meta
+    start_date DATE,
+    due_date DATE,                                   -- Prazo da meta
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    hold_reason TEXT,                                -- Motivo da pausa (enquanto ON_HOLD)
+    on_hold_since TIMESTAMP WITH TIME ZONE,
+    last_activity_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at TIMESTAMP WITH TIME ZONE,
+    completed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    cancelled_at TIMESTAMP WITH TIME ZONE,
+    cancelled_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_task_goals_period CHECK (due_date IS NULL OR start_date IS NULL OR due_date >= start_date)
+);
+CREATE INDEX IF NOT EXISTS idx_task_goals_status ON task_goals(status);
+CREATE INDEX IF NOT EXISTS idx_task_goals_due_date ON task_goals(due_date);
+CREATE INDEX IF NOT EXISTS idx_task_goals_owner ON task_goals(owner_user_id);
+
+-- Tarefas e subtarefas (parent_id nulo = tarefa; preenchido = subtarefa da mesma meta, um nível só).
+-- status: TODO, IN_PROGRESS, WAITING (espera aberta), BLOCKED (impedimento aberto), ON_HOLD (pausada),
+-- COMPLETED, CANCELLED. priority: LOW, MEDIUM, HIGH, URGENT
+CREATE TABLE IF NOT EXISTS tasks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    goal_id UUID NOT NULL REFERENCES task_goals(id) ON DELETE CASCADE,
+    parent_id UUID REFERENCES tasks(id) ON DELETE CASCADE,
+    title VARCHAR(255) NOT NULL,
+    description TEXT,
+    priority VARCHAR(10) NOT NULL DEFAULT 'MEDIUM',
+    start_date DATE,
+    due_date DATE,                                   -- Prazo da tarefa
+    status VARCHAR(20) NOT NULL DEFAULT 'TODO',
+    responsible_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    responsible_name VARCHAR(255),                   -- Responsável em texto livre (pode não ser usuário do sistema)
+    position INTEGER NOT NULL DEFAULT 0,             -- Ordem dentro da meta (tarefas) ou da tarefa-mãe (subtarefas)
+    started_at TIMESTAMP WITH TIME ZONE,             -- Quando foi iniciada (TODO -> IN_PROGRESS)
+    hold_reason TEXT,                                -- Motivo da pausa (enquanto ON_HOLD)
+    on_hold_since TIMESTAMP WITH TIME ZONE,
+    last_activity_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at TIMESTAMP WITH TIME ZONE,
+    completed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    cancelled_at TIMESTAMP WITH TIME ZONE,
+    cancelled_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_tasks_parent CHECK (parent_id IS NULL OR parent_id <> id),
+    CONSTRAINT ck_tasks_period CHECK (due_date IS NULL OR start_date IS NULL OR due_date >= start_date)
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_goal ON tasks(goal_id, position);
+CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id, position);
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+CREATE INDEX IF NOT EXISTS idx_tasks_due_date ON tasks(due_date);
+CREATE INDEX IF NOT EXISTS idx_tasks_responsible ON tasks(responsible_user_id);
+-- Responsável em texto livre: bancos criados antes da coluna recebem-na e herdam o nome do usuário vinculado
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS responsible_name VARCHAR(255);
+UPDATE tasks t SET responsible_name = u.name FROM users u
+    WHERE t.responsible_name IS NULL AND t.responsible_user_id = u.id;
+CREATE INDEX IF NOT EXISTS idx_tasks_responsible_name ON tasks(lower(responsible_name));
+CREATE INDEX IF NOT EXISTS idx_tasks_last_activity ON tasks(last_activity_at);
+
+-- Pendências da tarefa: impedimento (IMPEDIMENT) ou espera (WAITING). Abertas enquanto resolved_at for nulo
+CREATE TABLE IF NOT EXISTS task_pendencies (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    task_id UUID NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind VARCHAR(20) NOT NULL,
+    description TEXT NOT NULL,
+    waiting_on VARCHAR(255),                         -- De quem / de quê (ex: 'Jurídico', 'Fornecedor')
+    opened_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    opened_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    resolved_at TIMESTAMP WITH TIME ZONE,
+    resolved_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    resolution TEXT,
+    CONSTRAINT ck_task_pendencies_resolution CHECK (resolved_at IS NULL OR resolved_at >= opened_at)
+);
+CREATE INDEX IF NOT EXISTS idx_task_pendencies_task ON task_pendencies(task_id);
+CREATE INDEX IF NOT EXISTS idx_task_pendencies_open ON task_pendencies(task_id) WHERE resolved_at IS NULL;
+
+-- Histórico de atividades (imutável). goal_id sempre preenchido: o histórico da meta junta os eventos
+-- dela e de todas as suas tarefas. task_id nulo = evento da própria meta
+CREATE TABLE IF NOT EXISTS task_activities (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    goal_id UUID NOT NULL REFERENCES task_goals(id) ON DELETE CASCADE,
+    task_id UUID REFERENCES tasks(id) ON DELETE CASCADE,
+    kind VARCHAR(30) NOT NULL,
+    description TEXT,
+    -- Ex: {"dueDate": {"antigo": "2026-12-01", "novo": "2026-12-15"}}
+    changes JSONB,
+    pendency_id UUID REFERENCES task_pendencies(id) ON DELETE SET NULL,
+    user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    occurred_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_task_activities_goal ON task_activities(goal_id, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_task_activities_task ON task_activities(task_id, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_task_activities_user ON task_activities(user_id);

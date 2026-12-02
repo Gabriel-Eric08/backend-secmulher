@@ -12,6 +12,7 @@ Referência de **tudo o que existe na aplicação**: tabelas e colunas, valores 
 - [Tabelas do módulo financeiro](#tabelas-do-módulo-financeiro)
 - [Tabelas do módulo de frotas](#tabelas-do-módulo-de-frotas)
 - [Tabelas do módulo de emendas](#tabelas-do-módulo-de-emendas)
+- [Tabelas do módulo de tarefas](#tabelas-do-módulo-de-tarefas)
 - [Valores de domínio (enums)](#valores-de-domínio-enums)
 - [Rotas da API](#rotas-da-api)
 - [Glossário](#glossário)
@@ -42,6 +43,7 @@ Referência de **tudo o que existe na aplicação**: tabelas e colunas, valores 
 | finance | `com.secmulher.modules.finance` | Ações, subações, operações orçamentárias (Métodos A/B/C) e execução da despesa (empenho, liquidação, pagamento). |
 | fleet | `com.secmulher.modules.fleet` | Frotas: motoristas, veículos, viagens e participantes; agenda dos motoristas e disponibilidade. |
 | amendments | `com.secmulher.modules.amendments` | Emendas parlamentares: dados da planilha de emendas (LOA), setores responsáveis, pendências (impedimentos e esperas) e linha do tempo de cada emenda. |
+| tasks | `com.secmulher.modules.tasks` | Trilha de metas: metas, tarefas e subtarefas com prazo, prioridade e responsável, pendências (impedimentos e esperas), pausa e histórico de atividades. Rotas em `/tasks` e `/tasks/goals`. |
 
 ---
 
@@ -482,6 +484,129 @@ A coluna **Planilha** indica o cabeçalho correspondente na planilha de emendas.
 
 ---
 
+## Tabelas do módulo de tarefas
+
+Acesso pela categoria nativa com `table_reference = 'tasks'`. Trilha de metas: cada **meta** reúne **tarefas**, e cada tarefa pode ter **subtarefas** (um nível só: subtarefa não tem subtarefa). Tarefas e subtarefas ficam na mesma tabela; a subtarefa tem `parent_id`. O acompanhamento segue o modelo das emendas: pendências, status controlado pelo sistema e histórico imutável.
+
+**Responsáveis:** quem tem leitura na categoria também acompanha (anota, abre e resolve pendências, inicia, pausa, retoma, conclui, reabre, cria subtarefas) a tarefa de que é responsável e as subtarefas dela, e todas as tarefas da meta de que é dono (`owner_user_id`). O dono também altera os dados da própria meta. Para o resto, vale a permissão na categoria.
+
+Relações:
+
+```
+task_goals 1─N tasks 1─N tasks (subtarefas, parent_id)
+    │            │
+    │            1─N task_pendencies
+    │            │         │
+    1─N task_activities (task_id e pendency_id opcionais)
+```
+
+### `task_goals` — metas (trilhas)
+
+| Coluna | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `id` | UUID | sim | Identificador. |
+| `title` | VARCHAR(255) | sim | Título da meta. |
+| `description` | TEXT | não | Descrição. |
+| `owner_user_id` | UUID → `users` | não | Responsável pela meta: altera a meta e acompanha todas as tarefas dela. |
+| `start_date` | DATE | não | Início previsto. |
+| `due_date` | DATE | não | Prazo da meta (≥ `start_date`, `ck_task_goals_period`). Limita o prazo das tarefas e subtarefas dela. |
+| `status` | VARCHAR(20) | sim | Situação (`TaskGoalStatus`). Padrão `ACTIVE`. |
+| `hold_reason` | TEXT | não | Motivo da pausa, enquanto `ON_HOLD`. |
+| `on_hold_since` | TIMESTAMPTZ | não | Desde quando está pausada. |
+| `last_activity_at` | TIMESTAMPTZ | sim | Última atividade da meta ou de qualquer tarefa dela. |
+| `completed_at` / `completed_by` | TIMESTAMPTZ / UUID → `users` | não | Quando e por quem foi concluída. |
+| `cancelled_at` / `cancelled_by` | TIMESTAMPTZ / UUID → `users` | não | Quando e por quem foi cancelada. |
+| `created_by` | UUID → `users` | não | Quem cadastrou. |
+| `created_at` / `updated_at` | TIMESTAMPTZ | não | Criação e última alteração. |
+
+Índices: `status`, `due_date`, `owner_user_id`.
+
+**Progresso** (calculado, não gravado): tarefas concluídas ÷ tarefas não canceladas. Subtarefas não entram na conta da meta, só na da tarefa-mãe.
+
+### `tasks` — tarefas e subtarefas
+
+| Coluna | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `id` | UUID | sim | Identificador. |
+| `goal_id` | UUID → `task_goals` | sim | Meta (apagada em cascata com a meta). Subtarefa fica na mesma meta da tarefa-mãe. |
+| `parent_id` | UUID → `tasks` | não | Tarefa-mãe. Nulo = **tarefa**; preenchido = **subtarefa** (apagada em cascata com a mãe; não pode apontar para si mesma, `ck_tasks_parent`). |
+| `title` | VARCHAR(255) | sim | Título. |
+| `description` | TEXT | não | Descrição. |
+| `priority` | VARCHAR(10) | sim | Prioridade (`TaskPriority`). Padrão `MEDIUM`. |
+| `start_date` | DATE | não | Início previsto. |
+| `due_date` | DATE | não | Prazo (≥ `start_date`, `ck_tasks_period`). |
+| `status` | VARCHAR(20) | sim | Situação controlada pelo sistema (`TaskStatus`). Padrão `TODO`. |
+| `responsible_user_id` | UUID → `users` | não | Usuário do sistema responsável pela tarefa. É o que dá as permissões de responsável e o que o filtro `mine` usa. |
+| `responsible_name` | VARCHAR(255) | não | Responsável em texto livre, que pode não ser usuário do sistema. Sem texto informado, guarda o nome do usuário vinculado. É o nome exibido e o que vai para o histórico. |
+| `position` | INTEGER | sim | Ordem dentro da meta (tarefas) ou da tarefa-mãe (subtarefas). Padrão `0`. |
+| `started_at` | TIMESTAMPTZ | não | Quando foi iniciada. |
+| `hold_reason` | TEXT | não | Motivo da pausa, enquanto `ON_HOLD`. |
+| `on_hold_since` | TIMESTAMPTZ | não | Desde quando está pausada. |
+| `last_activity_at` | TIMESTAMPTZ | sim | Última atividade registrada. Base do indicador "parada". |
+| `completed_at` / `completed_by` | TIMESTAMPTZ / UUID → `users` | não | Quando e por quem foi concluída. |
+| `cancelled_at` / `cancelled_by` | TIMESTAMPTZ / UUID → `users` | não | Quando e por quem foi cancelada. |
+| `created_by` | UUID → `users` | não | Quem cadastrou. |
+| `created_at` / `updated_at` | TIMESTAMPTZ | não | Criação e última alteração. |
+
+Índices: (`goal_id`, `position`), (`parent_id`, `position`), `status`, `due_date`, `responsible_user_id`, `last_activity_at`.
+
+**Regras da situação (`status`)**, por precedência: `COMPLETED`/`CANCELLED` (manuais) → `ON_HOLD` (manual, com motivo) → impedimento aberto `BLOCKED` → espera aberta `WAITING` → `IN_PROGRESS` se `started_at` preenchido → `TODO`.
+
+**Regras:**
+- subtarefa não pode ter subtarefa e fica na mesma meta da tarefa-mãe (422);
+- o prazo da tarefa ou subtarefa não pode passar do prazo da meta, e o prazo da meta não pode ficar antes do prazo de uma tarefa ou subtarefa aberta (422);
+- o prazo da subtarefa não pode passar do prazo da tarefa-mãe, e o prazo da tarefa não pode ficar antes do prazo de uma subtarefa aberta (422);
+- nas duas regras de prazo, sem prazo de um dos lados não há limite, e tarefas e subtarefas concluídas ou canceladas não contam;
+- não se cria tarefa em meta concluída ou cancelada, nem subtarefa em tarefa fechada (422);
+- iniciar uma subtarefa inicia junto a tarefa-mãe que ainda não foi iniciada;
+- concluir a tarefa exige zero pendências abertas e todas as subtarefas fechadas (422); concluir tira a pausa;
+- concluir a meta exige todas as tarefas e subtarefas fechadas (422);
+- cancelar a tarefa encerra as pendências abertas e cancela as subtarefas abertas; cancelar a meta cancela todas as tarefas e subtarefas abertas;
+- reabrir só vale para tarefa ou meta concluída ou cancelada; tarefa só reabre com a meta aberta, e subtarefa só com a tarefa-mãe aberta (422). Reabrir a meta não reabre as tarefas;
+- meta ou tarefa fechada não é editada, não recebe pendência nem pausa (422); anotação é sempre permitida;
+- pausar a meta não pausa as tarefas (é uma marcação da meta);
+- toda ação atualiza `last_activity_at` da tarefa, da tarefa-mãe e da meta (nunca para trás);
+- **parada**: aberta e sem atividade há pelo menos `app.tasks.idle-days` dias (padrão 7);
+- **prazo** (`DeadlineStatus`): sem prazo, em dia, perto do prazo (até `app.tasks.deadline-alert-days` dias, padrão 3), atrasada ou fechada.
+
+### `task_pendencies` — pendências (impedimentos e esperas)
+
+| Coluna | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `id` | UUID | sim | Identificador. |
+| `task_id` | UUID → `tasks` | sim | Tarefa ou subtarefa (apagado em cascata com ela). |
+| `kind` | VARCHAR(20) | sim | Tipo (`TaskPendencyKind`). |
+| `description` | TEXT | sim | O que impede ou o que está sendo aguardado. |
+| `waiting_on` | VARCHAR(255) | não | De quem ou de quê a tarefa depende (ex.: `Jurídico`, `Fornecedor`). |
+| `opened_at` | TIMESTAMPTZ | sim | Quando a pendência foi aberta. |
+| `opened_by` | UUID → `users` | não | Quem abriu. |
+| `resolved_at` | TIMESTAMPTZ | não | Quando foi resolvida (≥ `opened_at`, `ck_task_pendencies_resolution`). Nulo = **aberta**. |
+| `resolved_by` | UUID → `users` | não | Quem resolveu. |
+| `resolution` | TEXT | não | Como foi resolvida. |
+
+Índice parcial `idx_task_pendencies_open` (só as abertas).
+
+### `task_activities` — histórico de atividades (imutável)
+
+O histórico da meta junta os eventos dela e de todas as suas tarefas (`goal_id` sempre preenchido); o histórico de uma tarefa junta os eventos dela e das subtarefas.
+
+| Coluna | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `id` | UUID | sim | Identificador. |
+| `goal_id` | UUID → `task_goals` | sim | Meta (apagado em cascata com a meta). |
+| `task_id` | UUID → `tasks` | não | Tarefa ou subtarefa. Nulo = evento da própria meta. |
+| `kind` | VARCHAR(30) | sim | Tipo do registro (`TaskActivityKind`). |
+| `description` | TEXT | não | Texto livre do registro (ex.: anotação, motivo da pausa). |
+| `changes` | JSONB | não | Campos alterados, no formato do core: `{"campo": {"antigo": "...", "novo": "..."}}`. |
+| `pendency_id` | UUID → `task_pendencies` | não | Pendência aberta ou resolvida por este registro. |
+| `user_id` | UUID → `users` | não | Quem registrou. |
+| `occurred_at` | TIMESTAMPTZ | sim | Quando a atividade aconteceu (pode ser anterior ao registro). |
+| `created_at` | TIMESTAMPTZ | não | Momento do registro. |
+
+Índices: (`goal_id`, `occurred_at`), (`task_id`, `occurred_at`), `user_id`.
+
+---
+
 ## Valores de domínio (enums)
 
 ### Core
@@ -559,6 +684,57 @@ A coluna **Planilha** indica o cabeçalho correspondente na planilha de emendas.
 | | `OLDEST_PENDENCY` | Pendência aberta mais antiga primeiro (sem pendência no fim). |
 | | `AMOUNT` | Maior valor atual primeiro. |
 | | `PARLIAMENTARIAN` | Parlamentar em ordem alfabética. |
+
+### Tarefas
+
+| Enum | Valor | Significado |
+|---|---|---|
+| `TaskGoalStatus` | `ACTIVE` | Em andamento. |
+| | `ON_HOLD` | Pausada (manual, com motivo). |
+| | `COMPLETED` | Concluída (manual, com todas as tarefas fechadas). |
+| | `CANCELLED` | Cancelada (manual). |
+| `TaskStatus` | `TODO` | A fazer: ainda não iniciada, sem pausa nem pendência aberta. |
+| | `IN_PROGRESS` | Em andamento: iniciada, sem pausa nem pendência aberta. |
+| | `WAITING` | Aguardando: há espera aberta e nenhum impedimento aberto. |
+| | `BLOCKED` | Com impedimento: há impedimento aberto. |
+| | `ON_HOLD` | Pausada (manual, com motivo); vale mais que as pendências. |
+| | `COMPLETED` | Concluída (manual, sem pendências abertas e com as subtarefas fechadas). |
+| | `CANCELLED` | Cancelada (manual). |
+| `TaskPriority` | `LOW` | Baixa. |
+| | `MEDIUM` | Média (padrão). |
+| | `HIGH` | Alta. |
+| | `URGENT` | Urgente. |
+| `TaskPendencyKind` | `IMPEDIMENT` | Impedimento: algo impede o andamento. |
+| | `WAITING` | Espera: a tarefa aguarda algo ou alguém. |
+| `TaskActivityKind` | `CREATED` | Cadastro da meta, tarefa ou subtarefa. |
+| | `FIELD_UPDATE` | Alteração de campos (com `changes`). |
+| | `NOTE` | Anotação livre. |
+| | `STARTED` | Início da tarefa. |
+| | `PENDENCY_OPENED` | Abertura de impedimento ou espera. |
+| | `PENDENCY_RESOLVED` | Resolução de uma pendência. |
+| | `PUT_ON_HOLD` | Pausa (com o motivo em `description`). |
+| | `RESUMED` | Retomada após pausa. |
+| | `COMPLETED` | Conclusão. |
+| | `REOPENED` | Reabertura de meta ou tarefa concluída ou cancelada. |
+| | `CANCELLED` | Cancelamento. |
+| `DeadlineStatus` (tarefas, derivado) | `NO_DUE` | Sem prazo. |
+| | `OK` | Dentro do prazo, fora da janela de alerta. |
+| | `NEAR` | Prazo em até `app.tasks.deadline-alert-days` dias (padrão 3). |
+| | `OVERDUE` | Prazo já passou e não foi concluída. |
+| | `CLOSED` | Concluída ou cancelada: o prazo não se aplica mais. |
+| `TaskLevel` (listagem) | `ALL` | Tarefas e subtarefas (padrão). |
+| | `ROOT` | Só tarefas. |
+| | `SUBTASK` | Só subtarefas. |
+| `TaskSort` (listagem) | `RECENT` | Última atividade mais recente primeiro (padrão). |
+| | `IDLE` | Parada há mais tempo primeiro. |
+| | `DUE_DATE` | Prazo mais próximo primeiro (sem prazo no fim). |
+| | `PRIORITY` | Mais urgente primeiro, depois prazo. |
+| | `POSITION` | Por meta, tarefas antes das subtarefas, na ordem definida (`position`). |
+| | `OLDEST_PENDENCY` | Pendência aberta mais antiga primeiro (sem pendência no fim). |
+| `GoalSort` (listagem) | `RECENT` | Última atividade mais recente primeiro (padrão). |
+| | `IDLE` | Parada há mais tempo primeiro. |
+| | `DUE_DATE` | Prazo mais próximo primeiro (sem prazo no fim). |
+| | `TITLE` | Título em ordem alfabética. |
 
 ---
 
@@ -734,6 +910,56 @@ Acesso pela categoria nativa com `table_reference = 'amendments'`. Datas `AAAA-M
 
 **Campos de resposta da emenda:** todos os campos da planilha, `sector` (`id`, `name`), `responsibleUser` (`id`, `name`), `status`, `statusLabel`, `lastActivityAt`, `idleDays` (dias desde a última atividade), `daysToDeadline` (negativo = vencida), `deadlineStatus`, `openPendencies`, `oldestOpenPendencyAt`, `completedAt`/`completedBy`, `cancelledAt`/`cancelledBy`. **Pendência:** `kind`, `kindLabel`, `description`, `waitingOn`, `open`, `openedAt`/`openedBy`, `resolvedAt`/`resolvedBy`, `resolution`, `daysOpen`. **Atividade:** `kind`, `kindLabel`, `description`, `changes`, `pendencyId`, `user`, `occurredAt`, `createdAt`.
 
+### Tarefas
+
+Acesso pela categoria nativa com `table_reference = 'tasks'`. Datas `AAAA-MM-DD`; datas e horas `AAAA-MM-DDTHH:MM[:SS]`. Na coluna Acesso, **gestor da meta** = edição na categoria ou dono da meta; **responsável** = edição na categoria, ou leitura + responsável pela tarefa, pela tarefa-mãe ou dono da meta.
+
+| Método | Rota | Acesso | Descrição |
+|---|---|---|---|
+| `GET` | `/tasks/access` | autenticado | Permissões do usuário logado na categoria: `canRead`, `canCreate`, `canUpdate`, `canDelete`. |
+| `GET` | `/tasks/goals` | leitura | Lista metas com filtros (abaixo) e `sort` (`GoalSort`). |
+| `GET` | `/tasks/goals/{id}` | leitura | Meta (`goal`) com as tarefas na ordem definida (`tasks`), cada uma com `subtasks`. |
+| `GET` | `/tasks/goals/{id}/timeline` | leitura | Histórico da meta e de todas as tarefas dela (mais recente primeiro). |
+| `POST` | `/tasks/goals` | criação | Cadastra: `title` (obrigatório), `description`, `ownerUserId`, `startDate`, `dueDate`. |
+| `PUT` | `/tasks/goals/{id}` | gestor da meta | Substitui os mesmos campos (ausente = vazio) e aceita `comment`. Registra `FIELD_UPDATE` com o que mudou. |
+| `DELETE` | `/tasks/goals/{id}` | exclusão | Exclui a meta com tarefas, subtarefas, pendências e histórico. |
+| `POST` | `/tasks/goals/{id}/notes` | gestor da meta | Anotação: `description`, `occurredAt` (padrão agora). |
+| `POST` | `/tasks/goals/{id}/hold` | gestor da meta | Pausa meta em andamento: `reason` (obrigatório). |
+| `POST` | `/tasks/goals/{id}/resume` | gestor da meta | Retoma meta pausada: `description` (opcional; corpo opcional). |
+| `POST` | `/tasks/goals/{id}/complete` | gestor da meta | Conclui (todas as tarefas fechadas): `description`, `completedAt` (corpo opcional). |
+| `POST` | `/tasks/goals/{id}/cancel` | gestor da meta | Cancela a meta e as tarefas abertas: `reason` (obrigatório). |
+| `POST` | `/tasks/goals/{id}/reopen` | gestor da meta | Reabre meta concluída ou cancelada: `reason` (obrigatório). |
+| `GET` | `/tasks` | leitura | Lista tarefas e subtarefas com filtros (abaixo) e `sort` (`TaskSort`). Sem `subtasks` na resposta. |
+| `GET` | `/tasks/summary?goalId=&responsibleUserId=&responsibleName=&mine=` | leitura | Contadores (tarefas e subtarefas): `total`, `byStatus`, `open`, `pending`, `overdue`, `nearDue` (com `deadlineAlertDays`) e `idle` (com `idleDays`). |
+| `GET` | `/tasks/options?goalId=` | leitura | Valores já usados, para montar os filtros: `goals` (`id`, `title`, `status`, em ordem alfabética), `responsibleUsers` (`id`, `name`; com `goalId`, só os responsáveis das tarefas daquela meta), `responsibleNames` (nomes de responsável em texto livre já usados, em ordem alfabética; com `goalId`, só os daquela meta; servem de sugestão ao atribuir) e `goalOwners` (`id`, `name`). |
+| `GET` | `/tasks/{id}` | leitura | Uma tarefa com as `subtasks`. |
+| `GET` | `/tasks/{id}/timeline` | leitura | Histórico da tarefa e das subtarefas (mais recente primeiro). |
+| `GET` | `/tasks/{id}/pendencies?open=` | leitura | Pendências (`open=true` só abertas, `false` só resolvidas). |
+| `POST` | `/tasks` | criação, ou dono da meta; subtarefa: criação, ou responsável pela tarefa-mãe ou dono da meta | Cadastra: `goalId` (obrigatório para tarefa), `parentId` (subtarefa), `title` (obrigatório), `description`, `priority` (padrão `MEDIUM`), `startDate`, `dueDate`, `responsibleUserId`, `responsibleName`, `position` (padrão: no fim). |
+| `PUT` | `/tasks/{id}` | responsável | Substitui `title`, `description`, `startDate`, `dueDate`, `responsibleUserId`, `responsibleName` (ausente = vazio); `priority` e `position` ausentes mantêm os atuais; `goalId` e `parentId` são ignorados. Aceita `comment`. |
+| `DELETE` | `/tasks/{id}` | exclusão | Exclui a tarefa com subtarefas, pendências e histórico dela. |
+| `POST` | `/tasks/{id}/notes` | responsável | Anotação: `description`, `occurredAt`. |
+| `POST` | `/tasks/{id}/start` | responsável | Inicia: `description`, `startedAt` (corpo opcional). Subtarefa inicia junto a tarefa-mãe não iniciada. |
+| `POST` | `/tasks/{id}/pendencies` | responsável | Abre pendência: `kind` (`IMPEDIMENT`/`WAITING`), `description`, `waitingOn`, `openedAt`. |
+| `POST` | `/tasks/{id}/pendencies/{pendencyId}/resolve` | responsável | Resolve: `resolution` (obrigatório), `resolvedAt`. |
+| `POST` | `/tasks/{id}/hold` | responsável | Pausa: `reason` (obrigatório). |
+| `POST` | `/tasks/{id}/resume` | responsável | Retoma: `description` (opcional; corpo opcional). |
+| `POST` | `/tasks/{id}/complete` | responsável | Conclui: `description`, `completedAt` (corpo opcional). |
+| `POST` | `/tasks/{id}/cancel` | responsável | Cancela a tarefa e as subtarefas abertas: `reason` (obrigatório). |
+| `POST` | `/tasks/{id}/reopen` | responsável | Reabre concluída ou cancelada: `reason` (obrigatório). |
+
+**Filtros de `GET /tasks/goals`** (opcionais, combinados com "e"): `status` (um ou vários), `open`, `ownerUserId`, `mine` (dono = usuário logado), `idleDays` (parada há N dias ou mais), `dueWithinDays` (prazo entre hoje e hoje + N), `overdue` (atrasada), `q` (contém, em título e descrição).
+
+**Filtros de `GET /tasks`** (opcionais, combinados com "e"): `goalId`, `parentId` (subtarefas de uma tarefa), `level` (`TaskLevel`), `status` e `priority` (um ou vários), `open`, `pending` (aguardando ou com impedimento), `pendencyKind` (com pendência aberta daquele tipo), `responsibleUserId`, `responsibleName` (igual, sem diferenciar maiúsculas), `mine` (responsável = usuário logado), `idleDays`, `dueWithinDays`, `overdue`, `q` (contém, em título, descrição e nome do responsável). `idleDays`, `dueWithinDays` e `overdue` só trazem tarefas/metas abertas.
+
+**Sem escopo por usuário:** diferente de emendas, o módulo não tem setores. Quem tem leitura vê todas as metas e tarefas, então listagem, painel e `options` não são recortados por usuário; o recorte das opções é pela meta (`goalId`).
+
+**Validações:** prazo antes do início (400); prazo da tarefa ou subtarefa depois do prazo da meta, ou prazo da meta antes do de uma tarefa ou subtarefa aberta (422); prazo da subtarefa depois do prazo da tarefa-mãe, ou prazo da tarefa antes do de uma subtarefa aberta (422); datas informadas (`occurredAt`, `startedAt`, `openedAt`, `resolvedAt`, `completedAt`) não podem ser no futuro (400); resolução antes da abertura (422); responsável novo (`responsibleUserId`) precisa ser usuário ativo (422). `responsibleName` é livre, com até 255 caracteres. As mudanças de status entram em `changes.status` no histórico.
+
+**Campos de resposta da meta:** `id`, `title`, `description`, `owner` (`id`, `name`), `startDate`, `dueDate`, `status`, `statusLabel`, `holdReason`, `onHoldSince`, `lastActivityAt`, `idleDays`, `idle` (parada), `daysToDue` (negativo = atrasada), `deadlineStatus`, `progress` (`total`, `completed`, `cancelled`, `percent` das tarefas; `percent` nulo sem tarefas a contar), `completedAt`/`completedBy`, `cancelledAt`/`cancelledBy`, `createdBy`, `createdAt`, `updatedAt`.
+
+**Campos de resposta da tarefa:** `id`, `goal` (`id`, `title`, `status`), `parent` (`id`, `title`, `status`; nulo em tarefa), `subtask`, `title`, `description`, `priority`, `priorityLabel`, `startDate`, `dueDate`, `status`, `statusLabel`, `responsibleUser`, `responsibleName`, `position`, `startedAt`, `holdReason`, `onHoldSince`, `lastActivityAt`, `idleDays`, `idle`, `daysToDue`, `deadlineStatus`, `openPendencies`, `oldestOpenPendencyAt`, `progress` (das subtarefas; nulo em subtarefa), `completedAt`/`completedBy`, `cancelledAt`/`cancelledBy`, `createdBy`, `createdAt`, `updatedAt`, `subtasks` (só no detalhe). **Pendência:** `taskId`, `kind`, `kindLabel`, `description`, `waitingOn`, `open`, `openedAt`/`openedBy`, `resolvedAt`/`resolvedBy`, `resolution`, `daysOpen`. **Atividade:** `goalId`, `task` (`id`, `title`, `status`; nulo = evento da meta), `subtask`, `kind`, `kindLabel`, `description`, `changes`, `pendencyId`, `user`, `occurredAt`, `createdAt`.
+
 
 ---
 
@@ -777,3 +1003,10 @@ Acesso pela categoria nativa com `table_reference = 'amendments'`. Datas `AAAA-M
 | Parada há mais tempo | Emenda cuja última atividade (`last_activity_at`) é a mais antiga. |
 | Técnica de emendas | Usuária vinculada a um setor de emendas (`amendment_sector_members`); trabalha só nas emendas do seu setor e nas que estão sob sua responsabilidade. |
 | Coordenação (emendas) | Quem tem edição na categoria "Emendas" e não está vinculado a um setor: vê todas as emendas e vincula as técnicas aos setores. |
+| Meta (trilha) | Objetivo que reúne tarefas (`task_goals`), com dono, prazo e progresso calculado. |
+| Tarefa | Item de trabalho de uma meta (`tasks` sem `parent_id`), com prazo, prioridade e responsável. |
+| Subtarefa | Parte de uma tarefa (`tasks` com `parent_id`); um nível só. A tarefa só é concluída com todas as subtarefas fechadas. |
+| Pendência (tarefas) | Impedimento ou espera aberta em uma tarefa; enquanto houver, a tarefa não pode ser concluída. |
+| Pausada | Meta ou tarefa suspensa de propósito (`ON_HOLD`), com motivo; diferente de "parada". |
+| Parada (tarefas) | Meta ou tarefa aberta sem nenhuma atividade há N dias (calculado por `last_activity_at`; padrão `app.tasks.idle-days` = 7). |
+| Dono da meta | Usuário em `task_goals.owner_user_id`: altera a meta e acompanha todas as tarefas dela, mesmo só com leitura na categoria. |

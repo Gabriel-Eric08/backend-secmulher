@@ -33,6 +33,7 @@ Foi pensada para serviços de atendimento como uma Secretaria da Mulher, onde di
 - [Módulo financeiro](#módulo-financeiro)
 - [Módulo de frotas](#módulo-de-frotas)
 - [Módulo de emendas](#módulo-de-emendas)
+- [Módulo de tarefas](#módulo-de-tarefas)
 - [Erros](#erros)
 - [Dados de demonstração](#dados-de-demonstração)
 - [Fluxo típico de uso](#fluxo-típico-de-uso)
@@ -136,6 +137,8 @@ No primeiro início, se o banco não tiver nenhum usuário, o administrador defi
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:3000` | Origens do front autorizadas, separadas por vírgula |
 | `SEED_PASSWORD` | `Demo@2026` | Senha dos usuários de demonstração (profile `seed`) |
 | `AMENDMENTS_DEADLINE_ALERT_DAYS` | `30` | Emendas: vigência do Termo de Fomento que termina em até N dias aparece como `NEAR` (perto do prazo) |
+| `TASKS_IDLE_DAYS` | `7` | Tarefas: meta ou tarefa aberta sem atividade há N dias ou mais aparece como parada (`idle: true`) |
+| `TASKS_DEADLINE_ALERT_DAYS` | `3` | Tarefas: prazo em até N dias aparece como `NEAR` (perto do prazo) |
 
 Limite de upload: **20 MB** por arquivo.
 
@@ -180,14 +183,23 @@ src/main/java/com/secmulher/
     │   └── infra/
     │       ├── entities/           # Driver, Vehicle, Trip, TripParticipant
     │       └── repositories/
-    └── amendments/                 # Emendas parlamentares: dados da planilha, pendências e linha do tempo
-        ├── controllers/            # /amendments, /amendments/sectors
+    ├── amendments/                 # Emendas parlamentares: dados da planilha, pendências e linha do tempo
+    │   ├── controllers/            # /amendments, /amendments/sectors
+    │   ├── domain/
+    │   │   ├── access/             # AmendmentAccessService e AmendmentScope (permissão na categoria e escopo por setor)
+    │   │   ├── dtos/
+    │   │   └── services/           # Cadastro e filtros, acompanhamento (pendências, conclusão), linha do tempo
+    │   └── infra/
+    │       ├── entities/           # Amendment, AmendmentSector, AmendmentSectorMember, AmendmentPendency, AmendmentActivity
+    │       └── repositories/
+    └── tasks/                      # Trilha de metas: metas, tarefas, subtarefas, pendências e histórico
+        ├── controllers/            # /tasks/goals, /tasks
         ├── domain/
-        │   ├── access/             # AmendmentAccessService e AmendmentScope (permissão na categoria e escopo por setor)
+        │   ├── access/             # TaskAccessService (permissão na categoria 'tasks' + responsáveis)
         │   ├── dtos/
-        │   └── services/           # Cadastro e filtros, acompanhamento (pendências, conclusão), linha do tempo
+        │   └── services/           # Metas, tarefas (cadastro e filtros), acompanhamento, histórico e status
         └── infra/
-            ├── entities/           # Amendment, AmendmentSector, AmendmentSectorMember, AmendmentPendency, AmendmentActivity
+            ├── entities/           # TaskGoal, Task (tarefas e subtarefas), TaskPendency, TaskActivity
             └── repositories/
 src/main/resources/
 ├── application.properties
@@ -233,6 +245,10 @@ Não é preciso registrar nada: como `Application` fica em `com.secmulher`, o Sp
 | `amendments` | Emendas parlamentares: todas as colunas da planilha (parlamentar, ciclo, códigos, ação, beneficiário, município, objeto, valor atual, status em texto livre, SEI, Termo de Fomento e vigência, PF, empenho, OB, pagamento, GTV), setor e técnica responsável, `status` controlado pelo sistema e `last_activity_at` |
 | `amendment_pendencies` | Impedimentos (`IMPEDIMENT`) e esperas (`WAITING`) de cada emenda; abertas enquanto `resolved_at` é nulo |
 | `amendment_activities` | Linha do tempo imutável de cada emenda: `kind`, `description`, `changes` (campos alterados), pendência relacionada |
+| `task_goals` | Metas (trilhas): `title`, dono (`owner_user_id`), início e prazo, `status` (`ACTIVE`, `ON_HOLD`, `COMPLETED`, `CANCELLED`), motivo da pausa, `last_activity_at` |
+| `tasks` | Tarefas e subtarefas (`parent_id`, um nível): `title`, `priority`, início e prazo, responsável, `position`, `status` controlado pelo sistema, pausa, `last_activity_at` |
+| `task_pendencies` | Impedimentos (`IMPEDIMENT`) e esperas (`WAITING`) de cada tarefa; abertas enquanto `resolved_at` é nulo |
+| `task_activities` | Histórico imutável: `goal_id` sempre preenchido, `task_id` opcional, `kind`, `description`, `changes`, pendência relacionada |
 
 > Uma categoria não pode ser excluída (**409**) enquanto tiver registros em `dynamic_entities` ou se algum de seus tipos de registro já tiver sido usado na linha do tempo. Nesse caso, desative-a com `isActive: false`.
 
@@ -946,6 +962,83 @@ A lista completa de rotas, campos e colunas está no [`DICIONARIO.md`](DICIONARI
 
 ---
 
+## Módulo de tarefas
+
+Trilha de metas: cada **meta** reúne **tarefas** (título, prazo, prioridade, responsável), e cada tarefa pode ter **subtarefas** (um nível só). O acompanhamento segue o modelo das emendas: pendências (impedimento ou espera), pausa com motivo, status controlado pelo sistema e histórico de atividades imutável.
+
+### Acesso
+
+Crie uma **categoria nativa** com `tableReference: "tasks"` (ex.: "Tarefas") e dê permissão nela. Administradores globais têm acesso total.
+
+| Permissão | Libera |
+|---|---|
+| Leitura | Metas, tarefas, subtarefas, pendências e histórico |
+| Criação | Cadastrar metas e tarefas |
+| Edição | Alterar qualquer meta ou tarefa e registrar o acompanhamento |
+| Exclusão | Excluir metas e tarefas |
+
+Quem só tem **leitura** também acompanha a tarefa de que é responsável (e as subtarefas dela) e todas as tarefas da meta de que é dono.
+
+### Situação da tarefa
+
+```
+TODO ──(iniciar)──> IN_PROGRESS ──(abre espera)──> WAITING ──(abre impedimento)──> BLOCKED
+                         ^                                                           │
+                         └──────────(resolve todas as pendências abertas)────────────┘
+qualquer aberta ──(pausar, com motivo)──> ON_HOLD ──(retomar)──> situação pelas pendências
+aberta, sem pendências e com subtarefas fechadas ──(concluir)──> COMPLETED ──(reabrir)──> aberta
+qualquer aberta ──(cancelar: encerra pendências e subtarefas)──> CANCELLED ──(reabrir)──> aberta
+```
+
+- **Pausada** (`ON_HOLD`) é uma decisão, com motivo. **Parada** é calculada: aberta e sem atividade há `TASKS_IDLE_DAYS` dias (padrão 7), e vem em `idle`/`idleDays`.
+- Iniciar uma subtarefa inicia junto a tarefa-mãe. A tarefa só é concluída sem pendências abertas e com as subtarefas fechadas.
+- Prazos encaixados: a tarefa não passa do prazo da meta, e a subtarefa não passa do prazo da meta nem do da tarefa-mãe. Para antecipar o prazo da meta ou da tarefa, ajuste antes o das tarefas/subtarefas abertas (422).
+- A meta só é concluída com todas as tarefas fechadas; cancelar a meta cancela as tarefas abertas. O progresso (`progress.percent`) conta as concluídas sobre as não canceladas.
+- **Responsável**: `responsibleName` é texto livre e pode não ser usuário do sistema. As sugestões vêm de `GET /tasks/options` (`responsibleNames`). Para a pessoa ganhar as permissões de responsável e aparecer em `mine`, informe também `responsibleUserId`.
+- Toda atividade vai para o histórico: o da meta (`GET /tasks/goals/{id}/timeline`) junta tudo o que aconteceu nas tarefas dela.
+
+### Uso típico
+
+```json
+POST /tasks/goals
+{ "title": "Campanha Agosto Lilás", "ownerUserId": "…", "startDate": "2026-08-01", "dueDate": "2026-08-31" }
+
+POST /tasks
+{ "goalId": "…", "title": "Material gráfico", "priority": "HIGH", "dueDate": "2026-08-10", "responsibleName": "Ana (Comunicação)" }
+
+POST /tasks                                   // subtarefa
+{ "parentId": "…", "title": "Arte do cartaz" }
+
+POST /tasks/{id}/start
+POST /tasks/{id}/pendencies
+{ "kind": "WAITING", "description": "Aprovação da arte", "waitingOn": "Comunicação" }
+POST /tasks/{id}/hold
+{ "reason": "Aguardando definição da secretária" }
+POST /tasks/{id}/complete
+```
+
+### Filtros mais usados
+
+```
+GET /tasks/goals/{id}                                    # meta com tarefas e subtarefas (árvore)
+GET /tasks?mine=true&open=true&sort=DUE_DATE             # minhas tarefas em aberto, prazo mais próximo primeiro
+GET /tasks?overdue=true                                  # atrasadas
+GET /tasks?idleDays=7&sort=IDLE                          # paradas há 7 dias ou mais
+GET /tasks?pending=true&sort=OLDEST_PENDENCY             # aguardando ou com impedimento
+GET /tasks?status=ON_HOLD                                # pausadas
+GET /tasks?goalId=…&level=ROOT&sort=POSITION             # tarefas da meta, sem subtarefas
+GET /tasks/summary?mine=true                             # contadores para o painel
+GET /tasks/goals?open=true&sort=DUE_DATE                 # metas abertas
+GET /tasks/options                                       # metas, responsáveis e donos já usados (para os filtros)
+GET /tasks/options?goalId=…                              # idem, com os responsáveis só daquela meta
+```
+
+Diferente de emendas, tarefas não têm setor: quem tem leitura vê todas as metas e tarefas, então as opções dos filtros não são recortadas por usuário, só pela meta (`goalId`).
+
+A lista completa de rotas, campos e colunas está no [`DICIONARIO.md`](DICIONARIO.md#tarefas-1).
+
+---
+
 ## Erros
 
 Todos os erros seguem o formato **Problem Details** (RFC 9457):
@@ -1019,6 +1112,21 @@ psql -U postgres -d omnibase -f scripts/teste/emendas-remover.sql    # remove
 
 - **Emendas:** `TESTE-001` a `TESTE-010` (ciclo `TESTE`), cobrindo todas as situações e prazos, com pendências e linha do tempo.
 - Rode depois do `init.sql` e, de preferência, depois do profile `seed`, que cria a coordenação e o administrador usados como autores. O script de inserção se recusa a rodar se os dados já existirem.
+
+### Dados de teste do financeiro, da frota e das tarefas
+
+Seguem o mesmo padrão: um script `-inserir.sql` e um `-remover.sql` por módulo em `scripts/teste/`. Cada um cria a categoria nativa do módulo se ela não existir e se recusa a rodar se os dados já existirem.
+
+```bash
+psql -U postgres -d omnibase -f scripts/teste/financeiro-inserir.sql
+psql -U postgres -d omnibase -f scripts/teste/frota-inserir.sql
+psql -U postgres -d omnibase -f scripts/teste/tarefas-inserir.sql
+```
+
+- **Financeiro:** categoria "Financeiro" (`finance_actions`) e as ações `DEMO-4321`, `DEMO-4322` e `DEMO-4323`, mais a `DEMO-4399` desativada, com 7 subações. Traz o histórico de 2026 em ordem cronológica: valor inicial, distribuição, TAC, Método A e Método B. Inclui os empenhos `2026NE900101` a `2026NE900106` em todas as fases (pago, parcialmente liquidado, parcialmente pago, com anulação, só empenhado). Os saldos são recalculados a partir dos lançamentos. A técnica `emendas.financeiro@secmulher.demo` recebe leitura, criação e edição.
+- **Frota:** categoria "Frota" (`fleet_trips`), 3 motoristas (CNH `90000000001` a `90000000003`: uma vencendo em 20 dias e um motorista desativado com a CNH vencida) e 4 veículos (placas `DEM1A01` a `DEM4D04`, um desativado). Inclui 7 viagens relativas ao dia em que o script roda: concluídas, cancelada, em andamento e agendadas, com servidoras, atendidas e pessoas externas. A recepção recebe leitura, criação e edição, e a assistente social só leitura.
+- **Tarefas:** categoria "Tarefas" (`tasks`) e 5 metas (ids `f4000000-0000-4000-8000-00000000000N`): em andamento, atrasada, pausada, concluída e cancelada. Inclui 18 tarefas e subtarefas em todos os status, com pendências abertas e resolvidas, prazos perto do fim e vencidos, tarefa parada e histórico completo. As datas são relativas ao dia da execução. As servidoras do profile `seed` recebem leitura, o que basta para atualizar as próprias tarefas.
+- Rode depois do profile `seed` e, para o financeiro e as tarefas, de preferência depois de `emendas-inserir.sql`, que cria a técnica do financeiro.
 
 ---
 
