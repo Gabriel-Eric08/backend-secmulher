@@ -672,3 +672,40 @@ CREATE TABLE IF NOT EXISTS task_activities (
 CREATE INDEX IF NOT EXISTS idx_task_activities_goal ON task_activities(goal_id, occurred_at);
 CREATE INDEX IF NOT EXISTS idx_task_activities_task ON task_activities(task_id, occurred_at);
 CREATE INDEX IF NOT EXISTS idx_task_activities_user ON task_activities(user_id);
+
+-- ==============================================================================
+-- 9. MÓDULO DE RECURSOS HUMANOS (modules/hr)
+-- ==============================================================================
+-- Acesso pela categoria nativa com table_reference = 'hr_interns'.
+
+-- Estagiários e a vigência do contrato (termo de compromisso de estágio).
+-- A situação do contrato é calculada a partir das datas: a iniciar, vigente, vencendo (30 dias),
+-- vencido ou encerrado (terminated_on preenchido = desligamento antes do fim da vigência)
+CREATE TABLE IF NOT EXISTS hr_interns (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name VARCHAR(255) NOT NULL,
+    cpf VARCHAR(11) NOT NULL UNIQUE,                 -- Só dígitos
+    birth_date DATE,
+    email VARCHAR(255),
+    phone VARCHAR(50),
+    institution VARCHAR(255) NOT NULL,               -- Instituição de ensino
+    course VARCHAR(255) NOT NULL,
+    course_period VARCHAR(50),                       -- Ex: '5º período'
+    integration_agency VARCHAR(255),                 -- Agente de integração (ex: CIEE), se houver
+    department VARCHAR(255),                         -- Setor de lotação
+    supervisor_name VARCHAR(255),                    -- Supervisor do estágio
+    weekly_hours INTEGER CHECK (weekly_hours BETWEEN 1 AND 40),
+    stipend NUMERIC(12, 2) CHECK (stipend >= 0),     -- Bolsa mensal
+    contract_start DATE NOT NULL,                    -- Início da vigência
+    contract_end DATE NOT NULL,                      -- Fim da vigência
+    terminated_on DATE,                              -- Desligamento antecipado
+    termination_reason TEXT,
+    notes TEXT,
+    created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_hr_interns_contract CHECK (contract_end >= contract_start),
+    CONSTRAINT ck_hr_interns_termination CHECK (terminated_on IS NULL OR terminated_on >= contract_start)
+);
+CREATE INDEX IF NOT EXISTS idx_hr_interns_contract_end ON hr_interns(contract_end);
+CREATE INDEX IF NOT EXISTS idx_hr_interns_name ON hr_interns(lower(name));
