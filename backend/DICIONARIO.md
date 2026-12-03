@@ -13,6 +13,7 @@ Referência de **tudo o que existe na aplicação**: tabelas e colunas, valores 
 - [Tabelas do módulo de frotas](#tabelas-do-módulo-de-frotas)
 - [Tabelas do módulo de emendas](#tabelas-do-módulo-de-emendas)
 - [Tabelas do módulo de tarefas](#tabelas-do-módulo-de-tarefas)
+- [Tabelas do módulo de recursos humanos](#tabelas-do-módulo-de-recursos-humanos)
 - [Valores de domínio (enums)](#valores-de-domínio-enums)
 - [Rotas da API](#rotas-da-api)
 - [Glossário](#glossário)
@@ -44,6 +45,7 @@ Referência de **tudo o que existe na aplicação**: tabelas e colunas, valores 
 | fleet | `com.secmulher.modules.fleet` | Frotas: motoristas, veículos, viagens e participantes; agenda dos motoristas e disponibilidade. |
 | amendments | `com.secmulher.modules.amendments` | Emendas parlamentares: dados da planilha de emendas (LOA), setores responsáveis, pendências (impedimentos e esperas) e linha do tempo de cada emenda. |
 | tasks | `com.secmulher.modules.tasks` | Trilha de metas: metas, tarefas e subtarefas com prazo, prioridade e responsável, pendências (impedimentos e esperas), pausa e histórico de atividades. Rotas em `/tasks` e `/tasks/goals`. |
+| hr | `com.secmulher.modules.hr` | Recursos humanos: estagiários e vigência dos contratos. Rotas em `/hr/interns`. |
 
 ---
 
@@ -607,6 +609,40 @@ O histórico da meta junta os eventos dela e de todas as suas tarefas (`goal_id`
 
 ---
 
+## Tabelas do módulo de recursos humanos
+
+Acesso pela categoria nativa com `table_reference = 'hr_interns'`.
+
+### `hr_interns` — estagiários
+
+| Coluna | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `id` | UUID | sim | Identificador. |
+| `name` | VARCHAR(255) | sim | Nome do estagiário. |
+| `cpf` | VARCHAR(11) | sim | CPF, só dígitos e com dígitos verificadores válidos; único. |
+| `birth_date` | DATE | não | Data de nascimento. |
+| `email` | VARCHAR(255) | não | E-mail. |
+| `phone` | VARCHAR(50) | não | Telefone. |
+| `institution` | VARCHAR(255) | sim | Instituição de ensino. |
+| `course` | VARCHAR(255) | sim | Curso. |
+| `course_period` | VARCHAR(50) | não | Período ou semestre (ex.: "5º período"). |
+| `integration_agency` | VARCHAR(255) | não | Agente de integração (ex.: CIEE), se houver. |
+| `department` | VARCHAR(255) | não | Setor de lotação. |
+| `supervisor_name` | VARCHAR(255) | não | Supervisor do estágio. |
+| `weekly_hours` | INTEGER | não | Carga horária semanal, de 1 a 40. |
+| `stipend` | NUMERIC(12,2) | não | Bolsa mensal (≥ 0). |
+| `contract_start` | DATE | sim | Início da vigência. |
+| `contract_end` | DATE | sim | Fim da vigência (≥ início). Prorrogar = alterar esta data. |
+| `terminated_on` | DATE | não | Desligamento antes do fim da vigência (≥ início). |
+| `termination_reason` | TEXT | não | Motivo do desligamento (só com `terminated_on`). |
+| `notes` | TEXT | não | Observações. |
+| `created_by` | UUID → `users` | não | Quem cadastrou. |
+| `created_at` / `updated_at` | TIMESTAMPTZ | não | Criação e última alteração. |
+
+Índices: `contract_end`, `lower(name)`.
+
+---
+
 ## Valores de domínio (enums)
 
 ### Core
@@ -684,6 +720,16 @@ O histórico da meta junta os eventos dela e de todas as suas tarefas (`goal_id`
 | | `OLDEST_PENDENCY` | Pendência aberta mais antiga primeiro (sem pendência no fim). |
 | | `AMOUNT` | Maior valor atual primeiro. |
 | | `PARLIAMENTARIAN` | Parlamentar em ordem alfabética. |
+
+### Recursos humanos
+
+| Enum | Valor | Significado |
+|---|---|---|
+| `ContractStatus` | `UPCOMING` | A iniciar: a vigência começa depois de hoje. |
+| | `ACTIVE` | Vigente: faltam mais de 30 dias para o fim. |
+| | `EXPIRING` | Vencendo: faltam até 30 dias para o fim. |
+| | `EXPIRED` | Vencido: o fim já passou, sem desligamento. |
+| | `TERMINATED` | Encerrado: desligamento registrado com data até hoje. |
 
 ### Tarefas
 
@@ -961,6 +1007,22 @@ Acesso pela categoria nativa com `table_reference = 'tasks'`. Datas `AAAA-MM-DD`
 **Campos de resposta da tarefa:** `id`, `goal` (`id`, `title`, `status`), `parent` (`id`, `title`, `status`; nulo em tarefa), `subtask`, `title`, `description`, `priority`, `priorityLabel`, `startDate`, `dueDate`, `status`, `statusLabel`, `responsibleUser`, `responsibleName`, `position`, `startedAt`, `holdReason`, `onHoldSince`, `lastActivityAt`, `idleDays`, `idle`, `daysToDue`, `deadlineStatus`, `openPendencies`, `oldestOpenPendencyAt`, `progress` (das subtarefas; nulo em subtarefa), `completedAt`/`completedBy`, `cancelledAt`/`cancelledBy`, `createdBy`, `createdAt`, `updatedAt`, `subtasks` (só no detalhe). **Pendência:** `taskId`, `kind`, `kindLabel`, `description`, `waitingOn`, `open`, `openedAt`/`openedBy`, `resolvedAt`/`resolvedBy`, `resolution`, `daysOpen`. **Atividade:** `goalId`, `task` (`id`, `title`, `status`; nulo = evento da meta), `subtask`, `kind`, `kindLabel`, `description`, `changes`, `pendencyId`, `user`, `occurredAt`, `createdAt`.
 
 
+### Recursos humanos
+
+Acesso pela categoria nativa com `table_reference = 'hr_interns'`. Datas `AAAA-MM-DD`.
+
+| Método | Rota | Acesso | Descrição |
+|---|---|---|---|
+| `GET` | `/hr/interns` | leitura | Lista todos os estagiários em ordem de nome. |
+| `GET` | `/hr/interns/{id}` | leitura | Ficha do estagiário. |
+| `POST` | `/hr/interns` | criação | Cadastra (**201**). CPF repetido: **409**. |
+| `PUT` | `/hr/interns/{id}` | edição | Altera tudo, inclusive a vigência e o desligamento. |
+| `DELETE` | `/hr/interns/{id}` | exclusão | Exclui o cadastro (**204**). |
+
+**Corpo (`POST`/`PUT`):** `name`*, `cpf`* (11 dígitos), `birthDate`, `email`, `phone`, `institution`*, `course`*, `coursePeriod`, `integrationAgency`, `department`, `supervisorName`, `weeklyHours` (1–40), `stipend`, `contractStart`*, `contractEnd`*, `terminatedOn`, `terminationReason`, `notes`. Erros de validação vêm em `errors` por campo (**400**).
+
+**Campos de resposta:** os do corpo, mais `id`, `contractStatus`, `contractStatusLabel`, `daysRemaining` (dias até o fim; negativo = vencido; nulo quando encerrado), `createdBy`, `createdAt`, `updatedAt`.
+
 ---
 
 ## Glossário
@@ -1010,3 +1072,5 @@ Acesso pela categoria nativa com `table_reference = 'tasks'`. Datas `AAAA-MM-DD`
 | Pausada | Meta ou tarefa suspensa de propósito (`ON_HOLD`), com motivo; diferente de "parada". |
 | Parada (tarefas) | Meta ou tarefa aberta sem nenhuma atividade há N dias (calculado por `last_activity_at`; padrão `app.tasks.idle-days` = 7). |
 | Dono da meta | Usuário em `task_goals.owner_user_id`: altera a meta e acompanha todas as tarefas dela, mesmo só com leitura na categoria. |
+| Vigência (estágio) | Período do termo de compromisso de estágio (`contract_start` a `contract_end`). Prorrogar é alterar a data de fim. |
+| Desligamento | Fim do estágio antes do fim da vigência (`terminated_on`); o contrato passa a "encerrado". |

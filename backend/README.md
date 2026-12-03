@@ -249,6 +249,7 @@ Não é preciso registrar nada: como `Application` fica em `com.secmulher`, o Sp
 | `tasks` | Tarefas e subtarefas (`parent_id`, um nível): `title`, `priority`, início e prazo, responsável, `position`, `status` controlado pelo sistema, pausa, `last_activity_at` |
 | `task_pendencies` | Impedimentos (`IMPEDIMENT`) e esperas (`WAITING`) de cada tarefa; abertas enquanto `resolved_at` é nulo |
 | `task_activities` | Histórico imutável: `goal_id` sempre preenchido, `task_id` opcional, `kind`, `description`, `changes`, pendência relacionada |
+| `hr_interns` | Estagiários: `name`, `cpf` (único), formação, setor, supervisor, carga horária, bolsa, vigência (`contract_start`, `contract_end`) e desligamento (`terminated_on`, `termination_reason`) |
 
 > Uma categoria não pode ser excluída (**409**) enquanto tiver registros em `dynamic_entities` ou se algum de seus tipos de registro já tiver sido usado na linha do tempo. Nesse caso, desative-a com `isActive: false`.
 
@@ -1039,6 +1040,47 @@ A lista completa de rotas, campos e colunas está no [`DICIONARIO.md`](DICIONARI
 
 ---
 
+## Módulo de recursos humanos
+
+Primeira parte do RH: cadastro dos **estagiários** e acompanhamento da **vigência dos contratos** (termo de compromisso de estágio). Rotas em `/hr/interns`.
+
+### Acesso
+
+Crie uma **categoria nativa** com `tableReference: "hr_interns"` (ex.: "Recursos Humanos") e dê permissão nela. Administradores globais têm acesso total.
+
+| Permissão | Libera |
+|---|---|
+| leitura | Lista e ficha dos estagiários, com a situação do contrato |
+| criação | Cadastrar estagiários |
+| edição | Alterar dados, prorrogar a vigência (nova data de fim) e registrar o desligamento |
+| exclusão | Excluir o cadastro |
+
+### Situação do contrato
+
+Calculada a cada consulta a partir das datas (não fica gravada):
+
+| `contractStatus` | Quando |
+|---|---|
+| `UPCOMING` (a iniciar) | O início da vigência é depois de hoje |
+| `ACTIVE` (vigente) | Hoje está dentro da vigência e faltam mais de 30 dias para o fim |
+| `EXPIRING` (vencendo) | Faltam até 30 dias para o fim |
+| `EXPIRED` (vencido) | O fim já passou, sem desligamento registrado |
+| `TERMINATED` (encerrado) | Há desligamento (`terminatedOn`) com data até hoje |
+
+`daysRemaining` traz os dias até o fim da vigência (negativo quando vencido; nulo quando encerrado).
+
+### Regras
+
+- CPF obrigatório, só dígitos, com dígitos verificadores válidos e único (**409** se repetido).
+- O fim da vigência não pode ser antes do início, nem o desligamento antes do início (**400**, com o erro no campo).
+- Motivo de desligamento sem data é recusado (**400**).
+- Carga horária de 1 a 40 h semanais; bolsa ≥ 0.
+- O front avisa quando a vigência passa de 2 anos (limite da Lei 11.788/2008, exceto para pessoa com deficiência), mas não bloqueia.
+
+A lista completa de rotas, campos e colunas está no [`DICIONARIO.md`](DICIONARIO.md#recursos-humanos-1).
+
+---
+
 ## Erros
 
 Todos os erros seguem o formato **Problem Details** (RFC 9457):
@@ -1113,7 +1155,7 @@ psql -U postgres -d omnibase -f scripts/teste/emendas-remover.sql    # remove
 - **Emendas:** `TESTE-001` a `TESTE-010` (ciclo `TESTE`), cobrindo todas as situações e prazos, com pendências e linha do tempo.
 - Rode depois do `init.sql` e, de preferência, depois do profile `seed`, que cria a coordenação e o administrador usados como autores. O script de inserção se recusa a rodar se os dados já existirem.
 
-### Dados de teste do financeiro, da frota e das tarefas
+### Dados de teste do financeiro, da frota, das tarefas e do RH
 
 Seguem o mesmo padrão: um script `-inserir.sql` e um `-remover.sql` por módulo em `scripts/teste/`. Cada um cria a categoria nativa do módulo se ela não existir e se recusa a rodar se os dados já existirem.
 
@@ -1121,11 +1163,13 @@ Seguem o mesmo padrão: um script `-inserir.sql` e um `-remover.sql` por módulo
 psql -U postgres -d omnibase -f scripts/teste/financeiro-inserir.sql
 psql -U postgres -d omnibase -f scripts/teste/frota-inserir.sql
 psql -U postgres -d omnibase -f scripts/teste/tarefas-inserir.sql
+psql -U postgres -d omnibase -f scripts/teste/rh-inserir.sql
 ```
 
 - **Financeiro:** categoria "Financeiro" (`finance_actions`) e as ações `DEMO-4321`, `DEMO-4322` e `DEMO-4323`, mais a `DEMO-4399` desativada, com 7 subações. Traz o histórico de 2026 em ordem cronológica: valor inicial, distribuição, TAC, Método A e Método B. Inclui os empenhos `2026NE900101` a `2026NE900106` em todas as fases (pago, parcialmente liquidado, parcialmente pago, com anulação, só empenhado). Os saldos são recalculados a partir dos lançamentos. A técnica `emendas.financeiro@secmulher.demo` recebe leitura, criação e edição.
 - **Frota:** categoria "Frota" (`fleet_trips`), 3 motoristas (CNH `90000000001` a `90000000003`: uma vencendo em 20 dias e um motorista desativado com a CNH vencida) e 4 veículos (placas `DEM1A01` a `DEM4D04`, um desativado). Inclui 7 viagens relativas ao dia em que o script roda: concluídas, cancelada, em andamento e agendadas, com servidoras, atendidas e pessoas externas. A recepção recebe leitura, criação e edição, e a assistente social só leitura.
 - **Tarefas:** categoria "Tarefas" (`tasks`) e 5 metas (ids `f4000000-0000-4000-8000-00000000000N`): em andamento, atrasada, pausada, concluída e cancelada. Inclui 18 tarefas e subtarefas em todos os status, com pendências abertas e resolvidas, prazos perto do fim e vencidos, tarefa parada e histórico completo. As datas são relativas ao dia da execução. As servidoras do profile `seed` recebem leitura, o que basta para atualizar as próprias tarefas.
+- **RH:** categoria "Recursos Humanos" (`hr_interns`) e 8 estagiários (CPF `900000001xx` a `900000008xx`, válidos) com vigências relativas ao dia da execução: vigentes (um perto do limite de 2 anos), vencendo em 12 e 28 dias, vencido há 5 dias, a iniciar e desligado antes do fim. A coordenação recebe leitura, criação e edição, e a recepção só leitura.
 - Rode depois do profile `seed` e, para o financeiro e as tarefas, de preferência depois de `emendas-inserir.sql`, que cria a técnica do financeiro.
 
 ---
